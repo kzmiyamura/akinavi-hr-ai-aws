@@ -7115,7 +7115,13 @@ function projParsePeriod(text: string, nowMonth: number): { start: number | null
   const mo12 = (n: number) => n >= 1 && n <= 12
   for (const m of v.matchAll(/(19|20)(\d{2})[年\/.\-](\d{1,2})/g)) { if (mo12(+m[3])) nums.push((+`${m[1]}${m[2]}`) * 12 + +m[3]) }
   for (const m of v.matchAll(/(\d{2})年([A-Za-z]{3})/g)) { const mo = PROJ_MON[m[2].toLowerCase()]; if (mo) nums.push((2000 + +m[1]) * 12 + mo) }
-  for (const m of v.matchAll(/\b(\d{2})[\/.](\d{1,2})\b/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
+  // 2桁年（"24/04"）は、4桁年の日付を消してから探す。消さないと「2026/10/1」の
+  // 月日 "10/1" が \b に当たって 2010年1月 として混ざり、案件が16年ぶんに化ける。
+  // Excel の日付セルは cellToText で yyyy/M/d になるので、月が2桁・日が1桁
+  // （10〜12月の1〜9日）の日付で必ず起きる（2026-12 実害: 「2026/10/1〜現在」が203ヶ月、
+  // 「2022/11/1〜2024/1/1」が157ヶ月）。Edge は UTC で動くため月初の日付がそのまま出る
+  const vShort = v.replace(/(19|20)\d{2}[年\/.\-]\d{1,2}(?:[月\/.\-]\d{1,2}日?)?/g, ' ')
+  for (const m of vShort.matchAll(/\b(\d{2})[\/.](\d{1,2})\b/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
   let dur: number | null = null
   const dm = v.match(/(\d{1,2})年(\d{1,2})[ヶかカ]月|(\d{1,2})年(?!\d)|(\d{1,3})[ヶかカ]月/)
   if (dm) { const mo = dm[1] ? +dm[1] * 12 + +dm[2] : dm[3] ? +dm[3] * 12 : +dm[4]; if (mo >= 1 && mo <= 600) dur = mo }
