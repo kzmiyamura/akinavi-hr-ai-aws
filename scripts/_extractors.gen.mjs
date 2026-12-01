@@ -209,6 +209,27 @@ const STRICT_PHASE_HEADER_KEYWORDS = [
 const INDUSTRY_MAX = 4
 const CORP_SUFFIX_EN_SRC = '(?:Corporation|Incorporated|Company|Holdings|Co\\.?\\s*,?\\s*Ltd\\.?|Co\\.?\\s*,?\\s*Inc\\.?|Pte\\.?\\s*Ltd\\.?|L\\.?L\\.?C\\.?|GmbH|Ltd\\.?|Inc\\.?|Corp\\.?|K\\.?K\\.?|G\\.?K\\.?|LLP|PLC|Co\\.?)'
 
+// ── normalizeDateNotation ──
+function normalizeDateNotation(s){
+  if (!s) return s
+  let t = s
+  // 全角の数字と日付の区切りを半角へ（数字に隣接するものだけ。文中の全角記号は触らない）
+  if (/[０-９]/.test(t)) {
+    t = t.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/(\d)\s*[／]\s*(?=\d)/g, '$1/').replace(/(\d)\s*[．]\s*(?=\d)/g, '$1.').replace(/(\d)\s*[－]\s*(?=\d)/g, '$1-')
+  }
+  // 和暦 → 西暦。英字1文字の略記は前が英数字なら対象外（「2012R2」「OS10」等）
+  t = t.replace(/(令和|平成|昭和|(?<![A-Za-z0-9])[RHS])\s*(元|\d{1,2})\s*([年\/.\-])\s*(\d{1,2})(?!\d)/g, (all, era, yy, sep, mo) => {
+    const off = /^(令和|R)$/.test(era) ? 2018 : /^(平成|H)$/.test(era) ? 1988 : 1925
+    const y = off + (yy === '元' ? 1 : +yy)
+    if (+mo < 1 || +mo > 12 || y < 1950 || y > 2100) return all
+    return sep === '年' ? `${y}年${mo}` : `${y}/${mo}`
+  })
+  // 米国式で年が4桁: M/D/YYYY → YYYY/M/D
+  t = t.replace(/(?<![\d\/.])(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\/((?:19|20)\d{2})(?![\d\/])/g, '$3/$1/$2')
+  return t
+}
+
 // ── parseDurationToMonths ──
 function parseDurationToMonths(text){
   if (!text || typeof text !== 'string') return null
@@ -249,6 +270,7 @@ function excelSerialToDateStr(s){
 
 // ── parseYMParts ──
 function parseYMParts(s) {
+  s = normalizeDateNotation(s)
   // 和暦（昭和/平成/令和・S/H/R）+ 1〜2桁年は西暦に換算する。
   // 従来の「プレフィックス除去だけ」だと H30/4 → "30/4" → 2030年4月 と未来に誤変換されていた
   // （正: 平成30年 = 2018年）。3〜4桁年（R2020/04 等の誤記）は従来どおり除去して西暦扱い
@@ -836,6 +858,7 @@ function filterSkillYears(sy){
 
 // ── extractSkillYearsFromBodyText ──
 function extractSkillYearsFromBodyText(text){
+  text = normalizeDateNotation(text)
   const result= {}
 
   // 全角数字を半角に変換して年数を月数へ
@@ -3399,7 +3422,7 @@ function extractSkillYearsFromCareerBlocks(
   nowMonth,
 ){
   if (!text || masterSkills.length === 0) return {}
-  const lines = text.split(/\r?\n/)
+  const lines = normalizeDateNotation(text).split(/\r?\n/)
 
   // ① 期間見出し行を拾う。
   // 範囲記号を必須にするのが肝。これが無いと「2026年7月13日現在」（作成日）が
@@ -3482,7 +3505,7 @@ function _careerTermRe(term){
 
 // ── projParsePeriod ──
 function projParsePeriod(text, nowMonth) {
-  const v = text.replace(/\s/g, '')
+  const v = normalizeDateNotation(text).replace(/\s/g, '')
   const nums = []
   let now = /現在|現時点|継続|至現在/.test(v)
   // 月は 1〜12 のみ採用する。検証しないと「(2026/05/18 現在)」の "05/18" が
@@ -3496,7 +3519,8 @@ function projParsePeriod(text, nowMonth) {
   // （10〜12月の1〜9日）の日付で必ず起きる（2026-12 実害: 「2026/10/1〜現在」が203ヶ月、
   // 「2022/11/1〜2024/1/1」が157ヶ月）。Edge は UTC で動くため月初の日付がそのまま出る
   const vShort = v.replace(/(19|20)\d{2}[年\/.\-]\d{1,2}(?:[月\/.\-]\d{1,2}日?)?/g, ' ')
-  for (const m of vShort.matchAll(/\b(\d{2})[\/.](\d{1,2})\b/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
+  // 前後が数字・区切りなら対象外（「Windows 7/10/11」の "10/11" を 2010年11月 にしない）
+  for (const m of vShort.matchAll(/(?<![\d\/.])(\d{2})[\/.](\d{1,2})(?![\d\/.])/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
   let dur = null
   const dm = v.match(/(\d{1,2})年(\d{1,2})[ヶかカ]月|(\d{1,2})年(?!\d)|(\d{1,3})[ヶかカ]月/)
   if (dm) { const mo = dm[1] ? +dm[1] * 12 + +dm[2] : dm[3] ? +dm[3] * 12 : +dm[4]; if (mo >= 1 && mo <= 600) dur = mo }
@@ -4375,7 +4399,7 @@ function cellToText(cell){
     // w が無いときだけ従来どおり日付として出す（後方互換）。
     if ((y >= 1910 || !cell.w) && y <= 2100) return `${y}/${mo}/${d}`
   }
-  return String(cell.w ?? (v !== undefined ? v : '')).replace(/\r\n?/g, '\n').trim()
+  return normalizeDateNotation(String(cell.w ?? (v !== undefined ? v : '')).replace(/\r\n?/g, '\n').trim())
 }
 
 // ── worksheetToGrid ──
@@ -5203,6 +5227,7 @@ function planZipEntries(zipLabel, entries) {
 
 
 export {
+  normalizeDateNotation,
   parseDurationToMonths,
   excelSerialToDateStr,
   parseYMParts,

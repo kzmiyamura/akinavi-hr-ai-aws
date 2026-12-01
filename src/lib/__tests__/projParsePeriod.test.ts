@@ -33,8 +33,11 @@ type Parsed = { start: number | null; end: number | null; dur: number | null }
 const src = readFileSync(SRC, 'utf8')
 const monLine = src.match(/const PROJ_MON\s*=\s*\{[^}]*\}/)?.[0]
 if (!monLine) throw new Error('PROJ_MON を取り出せませんでした')
-const parse = new Function(`${monLine}\n${cutFunction(src, 'projParsePeriod')}\nreturn projParsePeriod`)() as
+const parse = new Function(`${monLine}\n${cutFunction(src, 'normalizeDateNotation')}\n${cutFunction(src, 'projParsePeriod')}\nreturn projParsePeriod`)() as
   (text: string, nowMonth: number) => Parsed
+const norm = new Function(`${cutFunction(src, 'normalizeDateNotation')}\nreturn normalizeDateNotation`)() as (s: string) => string
+const parseYM = new Function(`${cutFunction(src, 'normalizeDateNotation')}\n${cutFunction(src, 'excelSerialToDateStr')}\n${cutFunction(src, 'parseYMParts')}\nreturn parseYMParts`)() as
+  (s: string) => { year: number; month: number } | null
 
 const ym = (y: number, m: number) => y * 12 + m
 const NOW = ym(2026, 12)
@@ -82,5 +85,49 @@ describe('projParsePeriod: 2桁年の書き方は今までどおり読む', () =
   it('「(2026/05/18 現在)」の 05/18 は今までどおり月として通さない', () => {
     const p = parse('2020/4〜(2026/05/18 現在)', NOW)
     expect(p.start).toBe(ym(2020, 4))
+  })
+
+  it('期間欄に紛れた「Windows 7/10/11」の 10/11 を 2010年11月 にしない', () => {
+    const p = parse('2024/4〜2025/3 Windows 7/10/11', NOW)
+    expect(p.start).toBe(ym(2024, 4))
+  })
+})
+
+/**
+ * 日付は「日付型」と「日付の文字」の2通りで届く（2026-12 ユーザー指示）。
+ * 文字の書き方は送り主しだいなので、読む前に normalizeDateNotation で西暦の半角に揃える。
+ * 控え7日で実在を確かめた書き方: 全角「２０２６年９月」、和暦「H30/10/1 ～ R2/3/31」「R7.9」。
+ */
+describe('normalizeDateNotation: 日付の文字を西暦の半角に揃える', () => {
+  it.each([
+    ['２０２６年９月 ～ 現在', '2026年9月 ～ 現在'],
+    ['２０２２／１１／１', '2022/11/1'],
+    ['H30/10/1 ～ R2/3/31', '2018/10/1 ～ 2020/3/31'],
+    ['R8/4/9 ～ R8/9/30', '2026/4/9 ～ 2026/9/30'],
+    ['R7.9', '2025/9'],
+    ['平成30年10月', '2018年10月'],
+    ['令和元年5月', '2019年5月'],
+    ['10/1/2026', '2026/10/1'],
+  ])('%s → %s', (src, want) => {
+    expect(norm(src)).toBe(want)
+  })
+
+  it.each([
+    'Windows Server 2012R2/2016',
+    'Windows 7/8/10',
+    'OS10.4',
+    '10/1/26',           // 年が2桁の米国式は 2026/10/1 とも 2010/1/26 とも読めるので触らない
+    'Java 5年3ヶ月',
+  ])('日付でないもの・決められないものは変えない: %s', (src) => {
+    expect(norm(src)).toBe(src)
+  })
+})
+
+describe('parseYMParts: どの書き方でも同じ年月になる', () => {
+  it.each([
+    '2022年11月', '2022/11/1', '2022/11', '2022.11.01', '2022-11-01', '2022 年 11 月',
+    '２０２２／１１／１', 'R4/11/1', 'R4.11', '令和4年11月', '11/1/2022', '2022-11-01T00:00:00',
+  ])('%s → 2022年11月', (s) => {
+    expect(parseYM(s)).toEqual({ year: 2022, month: 11 })
   })
 })

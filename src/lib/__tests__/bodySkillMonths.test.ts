@@ -49,6 +49,7 @@ function loadExtractor(): (text: string) => Record<string, number> {
   const src = readFileSync(SRC, 'utf8')
   // この関数は仕上げに filterSkillYears（妥当性の足切り）を呼ぶ。一緒に切り出す
   const js = [
+    cutFunction(src, 'normalizeDateNotation'),
     cutFunction(src, 'filterSkillYears'),
     cutFunction(src, 'extractSkillYearsFromBodyText'),
     'return extractSkillYearsFromBodyText',

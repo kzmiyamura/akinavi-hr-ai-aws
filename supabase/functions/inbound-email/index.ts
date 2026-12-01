@@ -1286,6 +1286,7 @@ function extractLicenseNumbers(text: string): { haken: string | null; shokai: st
  *   3. 「Python 3年」「AWS（2年）」→ Python:36, AWS:24（箇条書き風）
  */
 function extractSkillYearsFromBodyText(text: string): Record<string, number> {
+  text = normalizeDateNotation(text)
   const result: Record<string, number> = {}
 
   // 全角数字を半角に変換して年数を月数へ
@@ -4859,7 +4860,7 @@ function parseYearMonth(s: string): Date | null {
 
 /** セル全体から YYYY年MM月 / 現在 パターンをすべて抽出して Date[] で返す */
 function extractDatesFromCell(cell: string): Date[] {
-  const normalized = cell.replace(/[\u2F00-\u2FFF]/g, c => {
+  const normalized = normalizeDateNotation(cell).replace(/[\u2F00-\u2FFF]/g, c => {
     const map: Record<string, string> = { '\u2F49': '月', '\u2F54': '月', '\u2F22': '年' }
     return map[c] ?? c
   })
@@ -5309,6 +5310,7 @@ function calcMonthsFromMultilineCell(cellValue: string): number | null {
 /** 年月文字列を {year, month} に解析（元号プレフィックス・Excelシリアル・US日付形式に対応）
  *  戻り値型は sync_extractors のTS→JS変換の制約により注釈せず推論に任せる */
 function parseYMParts(s: string) {
+  s = normalizeDateNotation(s)
   // 和暦（昭和/平成/令和・S/H/R）+ 1〜2桁年は西暦に換算する。
   // 従来の「プレフィックス除去だけ」だと H30/4 → "30/4" → 2030年4月 と未来に誤変換されていた
   // （正: 平成30年 = 2018年）。3〜4桁年（R2020/04 等の誤記）は従来どおり除去して西暦扱い
@@ -6552,6 +6554,42 @@ type XlsxMerge = { s: { r: number; c: number }; e: { r: number; c: number } }
 type XlsxCell = { v?: unknown; w?: string }
 
 /**
+ * 日付の書き方を「西暦の半角」に揃える（2026-12 ユーザー指示「日付型と日付文字に注意。Excelだけじゃない」）。
+ *
+ * 日付は2通りで届く。
+ *   - 日付型（Excel の日付セル）… cellToText が yyyy/M/d に揃えるので書式に左右されない
+ *   - 日付の文字（本文・Word・PDF・CSV・Excel の文字セル）… 書いた人の書き方のまま来る
+ * 期間を読む関数はそれぞれ別の正規表現で読んでいて、文字の書き方ごとに読めたり
+ * 読めなかったり、**別の日付に化けたり**していた。読む前にここで1つに揃える。
+ *
+ * 控え7日（メール12,271通・Excel 3,207件・Word 319件）で実在を確かめた書き方だけを扱う:
+ *   - 全角数字「２０２６年９月 ～ 現在」… どの経路でも読めていなかった
+ *   - 和暦の略記「H30/10/1 ～ R2/3/31」「R7.9」… 表の経路で全スキル一律6ヶ月になっていた
+ *   - 米国式で年が4桁の「10/1/2026」… 先頭の「10/1」を 2010年1月 と読む（年が2桁の
+ *     「10/1/26」は 2026年10月1日 とも 2010年1月26日 とも読めるので触らない。控えに実例なし）
+ * 年や月が範囲外になるものは変えない（「Windows Server 2012R2/2016」等を日付にしない）。
+ */
+function normalizeDateNotation(s: string): string {
+  if (!s) return s
+  let t = s
+  // 全角の数字と日付の区切りを半角へ（数字に隣接するものだけ。文中の全角記号は触らない）
+  if (/[０-９]/.test(t)) {
+    t = t.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/(\d)\s*[／]\s*(?=\d)/g, '$1/').replace(/(\d)\s*[．]\s*(?=\d)/g, '$1.').replace(/(\d)\s*[－]\s*(?=\d)/g, '$1-')
+  }
+  // 和暦 → 西暦。英字1文字の略記は前が英数字なら対象外（「2012R2」「OS10」等）
+  t = t.replace(/(令和|平成|昭和|(?<![A-Za-z0-9])[RHS])\s*(元|\d{1,2})\s*([年\/.\-])\s*(\d{1,2})(?!\d)/g, (all, era, yy, sep, mo) => {
+    const off = /^(令和|R)$/.test(era) ? 2018 : /^(平成|H)$/.test(era) ? 1988 : 1925
+    const y = off + (yy === '元' ? 1 : +yy)
+    if (+mo < 1 || +mo > 12 || y < 1950 || y > 2100) return all
+    return sep === '年' ? `${y}年${mo}` : `${y}/${mo}`
+  })
+  // 米国式で年が4桁: M/D/YYYY → YYYY/M/D
+  t = t.replace(/(?<![\d\/.])(1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\/((?:19|20)\d{2})(?![\d\/])/g, '$3/$1/$2')
+  return t
+}
+
+/**
  * セル値をテキスト化する共通関数。
  * 書式の無い日付セルは cellDates:true で Date オブジェクトになるが、String(Date) だと
  * 「Sun Jun 01 2026」の英語文字列に、cellDates 無しだと生シリアル「46143」になり、
@@ -6570,7 +6608,7 @@ function cellToText(cell: XlsxCell | undefined): string {
     // w が無いときだけ従来どおり日付として出す（後方互換）。
     if ((y >= 1910 || !cell.w) && y <= 2100) return `${y}/${mo}/${d}`
   }
-  return String(cell.w ?? (v !== undefined ? v : '')).replace(/\r\n?/g, '\n').trim()
+  return normalizeDateNotation(String(cell.w ?? (v !== undefined ? v : '')).replace(/\r\n?/g, '\n').trim())
 }
 
 /**
@@ -7107,7 +7145,7 @@ const PROJ_JUNK = /^(SDK|ver|version|v|IDE|pro|＋|拡張機能|既存コード�
 const PROJ_MON: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
 
 function projParsePeriod(text: string, nowMonth: number): { start: number | null; end: number | null; dur: number | null } {
-  const v = text.replace(/\s/g, '')
+  const v = normalizeDateNotation(text).replace(/\s/g, '')
   const nums: number[] = []
   let now = /現在|現時点|継続|至現在/.test(v)
   // 月は 1〜12 のみ採用する。検証しないと「(2026/05/18 現在)」の "05/18" が
@@ -7121,7 +7159,8 @@ function projParsePeriod(text: string, nowMonth: number): { start: number | null
   // （10〜12月の1〜9日）の日付で必ず起きる（2026-12 実害: 「2026/10/1〜現在」が203ヶ月、
   // 「2022/11/1〜2024/1/1」が157ヶ月）。Edge は UTC で動くため月初の日付がそのまま出る
   const vShort = v.replace(/(19|20)\d{2}[年\/.\-]\d{1,2}(?:[月\/.\-]\d{1,2}日?)?/g, ' ')
-  for (const m of vShort.matchAll(/\b(\d{2})[\/.](\d{1,2})\b/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
+  // 前後が数字・区切りなら対象外（「Windows 7/10/11」の "10/11" を 2010年11月 にしない）
+  for (const m of vShort.matchAll(/(?<![\d\/.])(\d{2})[\/.](\d{1,2})(?![\d\/.])/g)) { if (+m[1] <= 40 && mo12(+m[2])) nums.push((2000 + +m[1]) * 12 + +m[2]) }
   let dur: number | null = null
   const dm = v.match(/(\d{1,2})年(\d{1,2})[ヶかカ]月|(\d{1,2})年(?!\d)|(\d{1,3})[ヶかカ]月/)
   if (dm) { const mo = dm[1] ? +dm[1] * 12 + +dm[2] : dm[3] ? +dm[3] * 12 : +dm[4]; if (mo >= 1 && mo <= 600) dur = mo }
@@ -7207,7 +7246,7 @@ function extractSkillYearsFromCareerBlocks(
   nowMonth: number,
 ): Record<string, number> {
   if (!text || masterSkills.length === 0) return {}
-  const lines = text.split(/\r?\n/)
+  const lines = normalizeDateNotation(text).split(/\r?\n/)
 
   // ① 期間見出し行を拾う。
   // 範囲記号を必須にするのが肝。これが無いと「2026年7月13日現在」（作成日）が

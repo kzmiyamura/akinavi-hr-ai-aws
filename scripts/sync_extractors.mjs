@@ -25,6 +25,7 @@ const DEST = argOf('--dest', resolve(ROOT, 'scripts/_extractors.gen.mjs'))
 
 // 抽出対象の関数名
 const TARGET_FUNCTIONS = [
+  'normalizeDateNotation',             // 日付の書き方（全角・和暦・米国式）を揃える。期間を読む関数がみな呼ぶ
   'parseDurationToMonths',
   'excelSerialToDateStr',
   'parseYMParts',
