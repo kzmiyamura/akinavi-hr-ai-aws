@@ -10249,14 +10249,32 @@ async function resolveResumeShortLinks(
 
 /** ゾーンA+B: 本文中のGoogle系リンクを統一エントリとして取得・抽出するオーケストレータ */
 async function collectGoogleEntries(body: string, ledger: Ledger, deadline = 0, rawHtml = ''): Promise<SourceEntry[]> {
-  // 短縮URL・配信サービスの追跡URLの先にある Google リンクを本文に足してから解析する。
-  // 実測で未対応URLの87%がここで拾える（resolveResumeShortLinks のコメント参照）
-  const viaRedirect = await resolveResumeShortLinks(body, ledger, deadline)
-  const links = detectGoogleLinks(viaRedirect.length > 0 ? `${body}\n${viaRedirect.join('\n')}` : body)
   const out: SourceEntry[] = []
   // リンク先取得は外部への同期HTTP。edge の実質制限(~6秒)内に収めるため deadline を超えたら
   // 残りのリンクは取りに行かず打ち切る（リンクは本文に残るので後段/再解析で拾える）。
   const overBudget = () => deadline > 0 && Date.now() > deadline
+
+  // ⚠ 配信サービスの直リンク（その人の経歴書そのもの）は**最初に**取る（2026-12-01）。
+  //   以前は Google リンクの後ろに回していた。Visionary AI のメールは本文に
+  //   「弊社プロパー一覧」（69人の名簿シート）のリンクも並ぶので、そちらで 1.5秒の予算を
+  //   使い切り、本人の経歴書が毎回「A-LINK-BUDGET(link打ち切り)」で落ちていた
+  //   （控えの実測: 11/25〜11/30 の Visionary AI 9人のうち経歴書が取れたのは1人）。
+  //   本人の経歴書は名簿より価値が高いので先に取る。1件ごとの上限は fetchDirectFileEntry の 1.8秒。
+  // 直リンクは HTML の href にしか無いことがある（postory は表示文字がファイル名だけ）。
+  // stripHtml は <a> を落とすので、HTML 原文からも探す
+  // ただし HTML 原文は引用を切る前なので、切った後の本文に「資料ダウンロード」が残るときだけ見る
+  // （他社の返信が引用した Visionary のメールから、別人の経歴書を取らないため）
+  const directSrc = DIRECT_FILE_CONTEXT_RE.test(body) ? `${body}\n${rawHtml}` : body
+  for (const url of detectDirectFileLinks(directSrc)) {
+    if (overBudget()) { ledger.log(null, 'A-LINK-BUDGET', 'link打ち切り'); break }
+    const e = await fetchDirectFileEntry(url, ledger)
+    if (e) out.push(await extractEntry(e, ledger))
+  }
+
+  // 短縮URL・配信サービスの追跡URLの先にある Google リンクを本文に足してから解析する。
+  // 実測で未対応URLの87%がここで拾える（resolveResumeShortLinks のコメント参照）
+  const viaRedirect = await resolveResumeShortLinks(body, ledger, deadline)
+  const links = detectGoogleLinks(viaRedirect.length > 0 ? `${body}\n${viaRedirect.join('\n')}` : body)
   for (const s of links.sheets) {
     if (overBudget()) { ledger.log(null, 'A-LINK-BUDGET', 'sheets打ち切り'); break }
     const e = await fetchSheetsEntry(s, ledger)
@@ -10270,16 +10288,6 @@ async function collectGoogleEntries(body: string, ledger: Ledger, deadline = 0, 
   for (const dr of links.drive) {
     if (overBudget()) { ledger.log(null, 'A-LINK-BUDGET', 'drive打ち切り'); break }
     const e = await fetchDriveEntry(dr, body, ledger)
-    if (e) out.push(await extractEntry(e, ledger))
-  }
-  // 直リンクは HTML の href にしか無いことがある（postory は表示文字がファイル名だけ）。
-  // stripHtml は <a> を落とすので、HTML 原文からも探す
-  // ただし HTML 原文は引用を切る前なので、切った後の本文に「資料ダウンロード」が残るときだけ見る
-  // （他社の返信が引用した Visionary のメールから、別人の経歴書を取らないため）
-  const directSrc = DIRECT_FILE_CONTEXT_RE.test(body) ? `${body}\n${rawHtml}` : body
-  for (const url of detectDirectFileLinks(directSrc)) {
-    if (overBudget()) { ledger.log(null, 'A-LINK-BUDGET', 'link打ち切り'); break }
-    const e = await fetchDirectFileEntry(url, ledger)
     if (e) out.push(await extractEntry(e, ledger))
   }
   return out
