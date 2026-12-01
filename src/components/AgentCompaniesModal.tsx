@@ -2,7 +2,7 @@ import { useState, useCallback, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Building2, ChevronDown, Loader2, X } from 'lucide-react'
 import { fetchAllAgentCompanies, updateAgentCompanyStatus, fetchAgentCompanyStats } from '../lib/db/agentCompanies'
-import type { AgentCompany, AgentCompanyStats, LicenseStatus } from '../lib/db/agentCompanies'
+import type { AgentCompany, AgentCompanyProfile, AgentCompanyStats, LicenseStatus } from '../lib/db/agentCompanies'
 import { sortAgentCompanies, sortMetaLabel, AGENT_SORT_OPTIONS } from '../lib/agentCompanySort'
 import type { AgentSortKey } from '../lib/agentCompanySort'
 
@@ -39,6 +39,32 @@ function StatsLine({ s }: { s: AgentCompanyStats }) {
       {s.age_median != null && cell('年齢', `${Math.round(s.age_median)}歳`)}
       {cell('経歴書', `${s.attach_pct}%`, s.attach_pct < 30 ? 'text-red-600' : 'text-gray-600')}
       {cell('自社', `${s.own_pct}%`, s.own_pct < 20 ? 'text-amber-700' : 'text-gray-600')}
+    </div>
+  )
+}
+
+/**
+ * 得意スキル（2026-12-01 指示「会社で何の人材が強いとか書いてない」）。
+ * 畳んだ行に出す。並べるのは「その会社だけ多い」技術で、全社に多い Java・SQL は出ない。
+ * 倍率を添えるのは、営業が「ここに Ruby を頼めばいい」と判断できるようにするため。
+ */
+function StrongSkills({ p }: { p: AgentCompanyProfile }) {
+  if (p.strong.length === 0) {
+    return <div className="text-[10px] text-gray-400 mt-0.5">得意: 目立つスキルなし（全社平均に近い）</div>
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1 mt-1">
+      <span className="text-[10px] text-gray-400">得意</span>
+      {p.strong.map(s => (
+        <span
+          key={s.skill}
+          className="text-[10px] bg-indigo-50 text-indigo-700 rounded px-1.5 py-0.5"
+          title={`この会社の人材の${s.pct}%が持つ（全社平均の${s.lift}倍）`}
+        >
+          {s.skill}
+          <span className="ml-0.5 text-indigo-400">{s.lift}倍</span>
+        </span>
+      ))}
     </div>
   )
 }
@@ -90,6 +116,7 @@ function AgentCompanyRow({
             {metaLabel && <span className="ml-1.5 text-gray-300">{metaLabel}</span>}
           </span>
           {stats && <StatsLine s={stats} />}
+          {company.profile && <StrongSkills p={company.profile} />}
         </div>
         {company.haken_number && (
           <span className="text-[10px] text-blue-600 shrink-0 hidden sm:block">{company.haken_number}</span>
@@ -98,6 +125,17 @@ function AgentCompanyRow({
       </div>
       {editing && (
         <div className="border-t border-gray-100 px-3 py-3 bg-gray-50 space-y-2">
+          {company.profile_memo && (
+            <div className="bg-white border border-indigo-100 rounded px-2.5 py-2">
+              <p className="text-[10px] font-medium text-indigo-700 mb-0.5">どんな人材を出してくるか（自動）</p>
+              <p className="text-xs text-gray-700 leading-relaxed">{company.profile_memo}</p>
+              {company.profile_at && (
+                <p className="text-[10px] text-gray-400 mt-1">
+                  {new Date(company.profile_at).toLocaleDateString('ja-JP')} 時点・控えの直近{company.profile?.days ?? 90}日から集計
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex gap-2 flex-wrap">
             <select
               value={status}

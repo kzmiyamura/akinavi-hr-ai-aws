@@ -27,6 +27,23 @@ export interface AgentCompany {
   memo: string | null
   first_seen_at: string
   updated_at: string
+  /**
+   * どんな人材を出してくるか（2026-12-01）。控え（直近90日）から
+   * scripts/agent_company_profiles.mjs が毎晩書く。10人未満の会社は null。
+   * 人が書く memo とは別の列（自動で上書きしても人のメモは消えない）
+   */
+  profile?: AgentCompanyProfile | null
+  profile_memo?: string | null
+  profile_at?: string | null
+}
+
+export interface AgentCompanyProfile {
+  people: number
+  days: number
+  /** その会社の人材の25%以上が持ち、全社平均の1.3倍以上のスキル（技術のみ・最大5つ） */
+  strong: { skill: string; pct: number; lift: number }[]
+  /** 主要言語のうち、全社平均の半分以下しかいないもの */
+  weak: { skill: string; pct: number; base: number }[]
 }
 
 /**

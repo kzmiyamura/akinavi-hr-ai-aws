@@ -30,6 +30,11 @@ if /i not "%~1"=="--no-archive" (
   node scripts\archive_local.mjs >> "%LOG%" 2>&1
 )
 
+rem Per-company "what kind of people they send" memo for the company list
+rem (2026-12-01). Reads the local archive only; writes ~140 small PATCHes to
+rem agent_companies. Skipped (exit 2, nothing written) if the archive is empty.
+node scripts\agent_company_profiles.mjs --apply --top 0 >> "%LOG%" 2>&1
+
 node scripts\selfcheck\run.mjs > "%TMPOUT%" 2>&1
 set RC=%ERRORLEVEL%
 
