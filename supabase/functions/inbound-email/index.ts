@@ -1062,6 +1062,9 @@ async function resolveAgentCompanyName(
   }
 }
 
+/** ゼロ幅文字（HTMLメールの装飾由来）。社名を探す前に署名から消す（sigArea のコメント参照） */
+const ZERO_WIDTH_RE = /[​-‍⁠﻿]/g
+
 function sanitizeFromCompany(value: string | null | undefined): string | null {
   if (!value) return null
   // ゼロ幅文字（HTMLメールの装飾由来）。目に見えないまま社名に混ざり、
@@ -3790,7 +3793,11 @@ function extractCandidateFieldsRegex(
   // bodyText 単独から取得する。
   let fromCompany: string | null = null
   const allBodyText = bodyText + '\n' + attachText
-  const sigArea = bodyText.slice(-2000)
+  // ゼロ幅文字は先に消す（2026-12-01）。Visionary AI の署名は
+  // 「株式会社V​i​s​i​o​n​a​r​y A​I」と1文字ごとに U+200B を挟んでおり、
+  // 社名の正規表現が「A」と「I」の間で止まって「株式会社Visionary A」になっていた
+  // （会社一覧で社名が欠け、厚労省の照合も「照合できず」になる）
+  const sigArea = bodyText.slice(-2000).replace(ZERO_WIDTH_RE, '')
 
   // 宛先行チェック: マッチ位置の直後に「様」「御中」「ご担当」が続く場合は宛先として除外
   function isSalutation(text: string, matchIndex: number, matchLen: number): boolean {
@@ -13308,7 +13315,7 @@ Deno.serve(async (req: Request) => {
         if (results.length > 0) {
           const emailDomain = from ? from.split('@')[1]?.toLowerCase().trim() : null
           // 送信元会社名を末尾2000字から抽出（候補者名でなくエージェント会社名）(#96)
-          const sigAreaMulti = body.slice(-2000)
+          const sigAreaMulti = body.slice(-2000).replace(ZERO_WIDTH_RE, '') // 署名のゼロ幅文字（sigArea と同じ理由）
           const preReMulti = new RegExp(`(?:${CORP_PREFIX_SRC})[　 ]?([^\\s　の\\n（(、。！【】「」]{2,30})`, 'g')
           const preHeadMulti = new RegExp(`^(?:${CORP_PREFIX_SRC})`)
           let bestPreMulti: RegExpExecArray | null = null; let mMulti: RegExpExecArray | null

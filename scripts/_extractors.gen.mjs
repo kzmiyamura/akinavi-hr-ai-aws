@@ -208,6 +208,7 @@ const STRICT_PHASE_HEADER_KEYWORDS = [
 ] 
 const INDUSTRY_MAX = 4
 const CORP_SUFFIX_EN_SRC = '(?:Corporation|Incorporated|Company|Holdings|Co\\.?\\s*,?\\s*Ltd\\.?|Co\\.?\\s*,?\\s*Inc\\.?|Pte\\.?\\s*Ltd\\.?|L\\.?L\\.?C\\.?|GmbH|Ltd\\.?|Inc\\.?|Corp\\.?|K\\.?K\\.?|G\\.?K\\.?|LLP|PLC|Co\\.?)'
+const ZERO_WIDTH_RE = /[​-‏‪-‮⁠-⁤﻿᠎]/g
 
 // ── normalizeDateNotation ──
 function normalizeDateNotation(s){
@@ -5377,4 +5378,5 @@ export {
   STRICT_PHASE_HEADER_KEYWORDS,
   INDUSTRY_MAX,
   CORP_SUFFIX_EN_SRC,
+  ZERO_WIDTH_RE,
 }

@@ -467,6 +467,8 @@ const TARGET_CONSTS = [
   'STRICT_PHASE_HEADER_KEYWORDS',
   'INDUSTRY_MAX',
   'CORP_SUFFIX_EN_SRC',
+  // sanitizeFromCompany / extractCandidateFieldsRegex の署名からゼロ幅文字を消す
+  'ZERO_WIDTH_RE',
 ]
 
 /**
