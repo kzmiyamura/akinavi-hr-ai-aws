@@ -526,6 +526,56 @@ async function maxPerDay() {
   return MAX_PER_DAY_DEFAULT
 }
 
+/** 1サイクルで先に校正する通知待ちの上限。通知に当たるのは1日数人なので普段は届かない */
+const NOTIFY_HOLD_MAX_PER_CYCLE = 10
+
+/**
+ * 通知待ち（notification_hold）の人を先に校正する（2026-12-01 ユーザー指示
+ * 「メール通知する前に強制的にai校正を挟める？」）。
+ *
+ * notify-candidates はルールに合った未校正の人を送らずにこの表へ入れて待つ。
+ * 通常のキューは1日300人を時刻で均していて、本番実測（直近3日・優先スキル持ち859人）で
+ * 校正済みは216人だけ＝通常の順番を待つと通知が何時間も遅れる。
+ * 通知に当たるのは1日数人なので、ここだけ上限・ペース配分・スキル絞込・控え待ち（20分）を飛ばす。
+ * 件数は dayCount に数える（Max枠の消費として正直に残す）が、上限で止めはしない。
+ *
+ * 校正の PATCH で updated_at が進み、次の通知で校正後の値によってルールに照らし直される。
+ * 待ち表の行を消すのは notify-candidates 側（ここでは消さない＝判定の持ち主を1つにする）。
+ */
+async function processNotifyHolds() {
+  if (DATA_ENV !== 'prod') return
+  let holds
+  try {
+    holds = await rest(`notification_hold?select=candidate_id&order=held_at.asc&limit=${NOTIFY_HOLD_MAX_PER_CYCLE * 3}`)
+  } catch (e) {
+    // 表がまだ無い（マイグレーション前）なら黙って通常処理へ
+    if (/notification_hold|42P01|PGRST205/.test(String(e))) return
+    throw e
+  }
+  if (!holds?.length) return
+  const ids = holds.map((h) => h.candidate_id).join(',')
+  const rows = await rest(
+    `candidates?select=id,name,resume_url,raw_profile,created_at,desired_rate,from_company,experience_years,skills` +
+    `&id=in.(${ids})&merged_into=is.null&raw_profile->>_llm_checked_at=is.null&limit=${NOTIFY_HOLD_MAX_PER_CYCLE}`)
+  if (!rows?.length) return
+  log(`通知待ち ${rows.length}人を先に校正（上限・ペース配分の対象外）`)
+  for (const c of rows) {
+    if ((c.raw_profile?._llm_attempts ?? 0) >= MAX_ATTEMPTS) {
+      log(`打ち切り（${MAX_ATTEMPTS}回失敗）: ${c.name}`)
+      await markLlmChecked(c, 'failed').catch(() => {})
+      continue
+    }
+    log(`処理(通知待ち): ${c.name} (${c.id})`)
+    try {
+      await processCandidate(c, null)
+    } catch (e) {
+      await markAttempt(c, e)
+    }
+    state.dayCount++
+    saveState()
+  }
+}
+
 async function cycle() {
   rollDay()
   // ローカル控えの索引を増分で更新する。一度ハッシュしたファイルは読み直さないので、
@@ -534,6 +584,8 @@ async function cycle() {
     const r = refreshLocalResumeIndex()
     if (r && r.added > 0) log(`ローカル控えの索引に${r.added}件追加（計${r.indexed}件・${r.ms}ms）`)
   } catch (e) { log(`ローカル索引の更新に失敗（Storageから落とす動作に退避）: ${e}`) }
+  // 通知待ちの人を最優先で校正する（日次上限・ペース配分・スキル絞込・控え待ちの対象外）
+  try { await processNotifyHolds() } catch (e) { log(`通知待ちの処理に失敗（通常の処理は続ける）: ${String(e).slice(0, 200)}`) }
   // 日次上限を DB から読み直す。pm2 を止めずに増減できるようにするため
   const nextMax = await maxPerDay()
   if (nextMax !== effectiveMaxPerDay) {

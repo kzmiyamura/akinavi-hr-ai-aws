@@ -1,5 +1,5 @@
 // deno test supabase/functions/notify-candidates/match_test.ts
-import { matchesRule, ruleHasCondition, flowBucket, type CandidateLite, type NotifyRule } from './match.ts'
+import { matchesRule, ruleHasCondition, flowBucket, holdDecision, type CandidateLite, type NotifyRule } from './match.ts'
 
 const rule = (over: Partial<NotifyRule>): NotifyRule => ({
   id: 'r1', label: '', name_keyword: '', skill_keywords: [], station_keyword: '',
@@ -59,6 +59,17 @@ Deno.test('matchesRule', () => {
 // ── 雇用形態・商流（2026-10-12。営業の要望「自社正社員とか選択形式に」）──────────
 //   「自社正社員」は1つの値ではなく 商流=自社 × 雇用形態=正社員（prod 352人）。
 //   取得率は雇用形態82.6% / 商流85.0% なので、未取得の扱いが肝心。
+Deno.test('holdDecision: 通知の前に AI校正を待つ', () => {
+  const W = 90 * 60_000
+  const now = Date.parse('2026-12-01T10:00:00Z')
+  assert('校正済みはすぐ送る', holdDecision(true, null, now, W) === 'send')
+  assert('待っていた人も校正が済めば送る', holdDecision(true, now - 10 * 60_000, now, W) === 'send')
+  assert('未校正で初めて当たったら待たせる', holdDecision(false, null, now, W) === 'hold')
+  assert('上限前は待ち続ける', holdDecision(false, now - 89 * 60_000, now, W) === 'hold')
+  assert('上限を過ぎたら未完了のまま送る（取りこぼさない）', holdDecision(false, now - W, now, W) === 'send_unchecked')
+  assert('上限0は待たない（従来どおり）', holdDecision(false, null, now, 0) === 'send')
+})
+
 Deno.test('flowBucket', () => {
   assert('自社', flowBucket('自社') === '自社')
   assert('1社先', flowBucket('1社先') === '1社先')

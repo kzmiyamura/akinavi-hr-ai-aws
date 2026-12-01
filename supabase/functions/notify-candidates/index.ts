@@ -1,6 +1,9 @@
 // Supabase Edge Function: notify-candidates
 // 通知ルール（notification_rules）に合致する新着人材が現れたらメール通知する。
-// pg_cron 5分間隔（add_notify_cron.sql）。AI不使用・ルールベースのみ。
+// pg_cron 15分間隔（2026-12-01 に毎時から変更・ジョブ名は notify-candidates-hourly のまま）。
+// 判定はルールベースのみ。ただし**送る前に常駐ワーカーの AI校正を待つ**（2026-12-01）:
+// 未校正の人は notification_hold に入れて待たせ、ワーカーが先に校正する。
+// 詳細は NOTIFY_LLM_WAIT_DEFAULT_MIN と supabase/migrations/20261201_1_notification_hold.sql。
 //
 // メール送信: Microsoft Graph sendMail。
 //   トークンは通知専用キー graph_rt_notify を使う（poll-email とは分離）。
@@ -24,7 +27,7 @@
 //   「記録を残さないこと」だけ。notification_log もウォーターマークも動かさないので、
 //   試し送信をしても本番の通知が飛ばされない。詳細は TestOptions のコメント。
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { matchesRule, matchedSkills, matchesText, ruleNeedsText, flowBucket, type CandidateLite, type NotifyRule } from './match.ts'
+import { matchesRule, matchedSkills, matchesText, ruleNeedsText, flowBucket, holdDecision, type CandidateLite, type NotifyRule } from './match.ts'
 
 const CLIENT_ID = Deno.env.get('GRAPH_CLIENT_ID') ?? ''
 const CLIENT_SECRET = Deno.env.get('GRAPH_CLIENT_SECRET') ?? ''
@@ -36,6 +39,18 @@ const TOKEN_SEED_KEY = 'graph_rt_human_prod'
 const TOKEN_SECRET_FALLBACK = 'GRAPH_REFRESH_TOKEN_HUMAN'
 /** 初回・長期停止後の暴発防止: この時間より昔の人材は通知対象にしない */
 const MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000
+/**
+ * 通知の前に AI校正を待つ上限（分）。`app_config.notify_llm_wait_min` で上書き、0 で待たない。
+ *
+ * 何を守るか: AI校正前の誤った値（スキル年数など）で営業に通知が飛ぶこと（2026-12-01 指示）。
+ * 待たせた人はワーカーが上限・順番を飛ばして先に校正する（notification_hold）。
+ * 経歴書を持つ人の添付解析は1〜3分なので、通常は1サイクル（5分）＋解析で済む。
+ * 90分はワーカーが止まった・詰まったときに通知を遅らせすぎないための上限で、
+ * 過ぎたら「AI校正前の値です」と書いて送る。
+ */
+const NOTIFY_LLM_WAIT_DEFAULT_MIN = 90
+/** 通知判定に使う列。窓の取得と「待ち時間を過ぎた人」の取得で共有する（文字列リテラルのまま＝型推論が効く） */
+const CANDIDATE_COLS = 'id, name, candidate_no, skills, data_env, created_at, updated_at, experience_years, st:raw_profile->>nearestStation, pf:raw_profile->>prefecture, ag:raw_profile->>age, sy:raw_profile->skillYears, lv:raw_profile->_roleLevels, et:raw_profile->>employmentType, cf:raw_profile->>commercialFlow, chk:raw_profile->>_llm_checked_at'
 /** 1周回で見る人材の上限。超えた分は捨てずに次周へ繰り越す（下の processedUpTo 参照） */
 const CANDIDATE_FETCH_LIMIT = 300
 
@@ -475,6 +490,28 @@ Deno.serve(async (req) => {
     /** この周回で実際に見終わった時刻。上限に達したらここまでしかウォーターマークを進めない */
     let processedUpTo: string | null = null
     let truncated = false
+    // deno-lint-ignore no-explicit-any
+    const toLite = (row: any): CandidateLite => ({
+      id: String(row.id),
+      name: String(row.name ?? ''),
+      candidateNo: toInt(row.candidate_no),
+      skills: Array.isArray(row.skills) ? (row.skills as string[]) : [],
+      station: `${row.st ?? ''} ${row.pf ?? ''}`,
+      data_env: String(row.data_env),
+      // ── 2026-10-01 追加の条件で使う値。取れていなければ null のまま渡す ──────
+      // 「取れていない＝条件を満たさない」ではないので、扱いは include_unknown に任せる
+      age: toInt(row.ag),
+      experienceYears: toInt(row.experience_years),
+      skillYears: toNumberMap(row.sy),
+      roleLevels: toStringMap(row.lv),
+      employmentType: row.et == null ? null : String(row.et),
+      commercialFlow: row.cf == null ? null : String(row.cf),
+      // 打ち切り（_llm_stage='failed'）にも印は付く。それ以上待っても校正されないので「済み」扱い
+      llmChecked: row.chk != null && String(row.chk) !== '',
+      // 経歴本文はここでは引かない（重い）。text は undefined のままにしておき、
+      // 他の条件を全部通った人にだけ後段で引く。matchesRule は undefined を
+      // 「未取得」として扱い、本文条件をこの時点では判定しない
+    })
     for (const env of envs) {
       const { data, error } = await sb
         .from('candidates')
@@ -483,7 +520,8 @@ Deno.serve(async (req) => {
         //   内訳は jsonRows 18MB / attachmentText 12MB / text 6MB で、**どれも通知判定に
         //   使っていない**。必要な項目だけを JSON パスで取ると 1.97MB/日 になる。
         //   経歴本文は他の条件を全部通った人にだけ後段で引く（下の fetchTexts）。
-        .select('id, name, candidate_no, skills, data_env, created_at, updated_at, experience_years, st:raw_profile->>nearestStation, pf:raw_profile->>prefecture, ag:raw_profile->>age, sy:raw_profile->skillYears, lv:raw_profile->_roleLevels, et:raw_profile->>employmentType, cf:raw_profile->>commercialFlow')
+        // ⚠ 下の「待ち時間を過ぎた人」の取得と**同じ列**にすること（CANDIDATE_COLS）
+        .select(CANDIDATE_COLS)
         .eq('data_env', env)
         .is('merged_into', null)
         .or(`created_at.gt.${sinceIso},updated_at.gt.${sinceIso}`)
@@ -499,32 +537,68 @@ Deno.serve(async (req) => {
         const lastSeen = rows[rows.length - 1]?.updated_at as string | undefined
         if (lastSeen && (processedUpTo === null || lastSeen < processedUpTo)) processedUpTo = lastSeen
       }
-      for (const row of rows) {
-        cands.push({
-          id: String(row.id),
-          name: String(row.name ?? ''),
-          candidateNo: toInt(row.candidate_no),
-          skills: Array.isArray(row.skills) ? (row.skills as string[]) : [],
-          station: `${row.st ?? ''} ${row.pf ?? ''}`,
-          data_env: String(row.data_env),
-          // ── 2026-10-01 追加の条件で使う値。取れていなければ null のまま渡す ──────
-          // 「取れていない＝条件を満たさない」ではないので、扱いは include_unknown に任せる
-          age: toInt(row.ag),
-          experienceYears: toInt(row.experience_years),
-          skillYears: toNumberMap(row.sy),
-          roleLevels: toStringMap(row.lv),
-          employmentType: row.et == null ? null : String(row.et),
-          commercialFlow: row.cf == null ? null : String(row.cf),
-          // 経歴本文はここでは引かない（重い）。text は undefined のままにしておき、
-          // 他の条件を全部通った人にだけ後段で引く。matchesRule は undefined を
-          // 「未取得」として扱い、本文条件をこの時点では判定しない
-        })
-      }
+      for (const row of rows) cands.push(toLite(row))
     }
     // 途中までしか見ていないならその時刻、全部見たなら実行開始時刻へ進める
     const nextWatermark = truncated && processedUpTo ? processedUpTo : runStartedAt
     if (truncated) {
       console.log(`[notify] 取得上限 ${CANDIDATE_FETCH_LIMIT} に到達。${nextWatermark} まで処理して次周に繰り越す`)
+    }
+
+    // ── 通知の前に AI校正を待つ（2026-12-01・notification_hold）──────────────────
+    // 待たせた人は、ワーカーが校正すると updated_at が進むので自然に上の窓へ戻ってくる。
+    // 校正されないまま待ち時間を過ぎた人は updated_at が動かず窓に戻らないので、
+    // ここで拾い直して「AI校正未完了」として送る（取りこぼさない）。
+    // 試し送信は待たない（形を見たいだけなので、待たせると何も届かない）。
+    const nowMs = Date.now()
+    // app_config.value は jsonb なので数値のまま返ることがある。空（未作成）なら既定
+    const waitRaw: unknown = await getConfig(sb, 'notify_llm_wait_min')
+    const waitCfg = waitRaw == null || waitRaw === '' ? NaN : Number(waitRaw)
+    const waitMin = Number.isFinite(waitCfg) && waitCfg >= 0 ? waitCfg : NOTIFY_LLM_WAIT_DEFAULT_MIN
+    let waitMs = test ? 0 : waitMin * 60_000
+    const heldAt = new Map<string, number>()
+    if (waitMs > 0) {
+      const { data: holds, error: holdErr } = await sb.from('notification_hold').select('candidate_id, held_at')
+      if (holdErr) {
+        // 表が無い・読めないときは待たずに従来どおり送る（通知そのものを止めない）
+        console.log('[notify] notification_hold が読めないので待たずに送る:', holdErr.message)
+        waitMs = 0
+      } else {
+        for (const h of holds ?? []) heldAt.set(String(h.candidate_id), Date.parse(h.held_at))
+        const inWindow = new Set(cands.map((c) => c.id))
+        const overdue = [...heldAt].filter(([id, at]) => !inWindow.has(id) && nowMs - at >= waitMs).map(([id]) => id)
+        if (overdue.length > 0) {
+          const { data, error } = await sb.from('candidates').select(CANDIDATE_COLS)
+            .in('id', overdue).is('merged_into', null)
+          if (error) console.log('[notify] 待ち時間を過ぎた人の取得に失敗:', error.message)
+          for (const row of data ?? []) cands.push(toLite(row))
+        }
+      }
+    }
+
+    /** 今回はじめて待たせる人 */
+    const newHolds = new Set<string>()
+    /** 今回も待ち続ける人（既に待っている人を含む） */
+    const stillHeld = new Set<string>()
+    /**
+     * 待ち表を今回の判定に合わせる。消すのは「今回の窓で見て、もう待つ必要が無くなった人」だけ
+     * （校正が済んだ・期限切れで送った・ルールから外れた）。送信に失敗したルールの人は残して次に回す。
+     */
+    const settleHolds = async (failed: Set<string>) => {
+      if (test || waitMs <= 0) return
+      if (newHolds.size > 0) {
+        const { error } = await sb.from('notification_hold').upsert(
+          [...newHolds].map((id) => ({ candidate_id: id })),
+          { onConflict: 'candidate_id', ignoreDuplicates: true },
+        )
+        if (error) console.log('[notify] 待ち表への追加に失敗:', error.message)
+      }
+      const seen = new Set(cands.map((c) => c.id))
+      const done = [...heldAt.keys()].filter((id) => seen.has(id) && !stillHeld.has(id) && !failed.has(id))
+      if (done.length > 0) {
+        const { error } = await sb.from('notification_hold').delete().in('candidate_id', done)
+        if (error) console.log('[notify] 待ち表の削除に失敗:', error.message)
+      }
     }
 
     if (cands.length === 0) {
@@ -556,11 +630,26 @@ Deno.serve(async (req) => {
         .in('candidate_id', hits.map((h) => h.id))
       const done = new Set((logged ?? []).map((l: { candidate_id: string }) => l.candidate_id))
       const fresh = hits.filter((h) => !done.has(h.id))
-      if (fresh.length > 0) perRule.set(rule.id, { rule, hits: fresh })
+      // 未校正の人は待たせる（判定は人ごとなので、どのルールでも同じ結論になる）
+      const sendNow: CandidateLite[] = []
+      for (const h of fresh) {
+        const d = holdDecision(!!h.llmChecked, heldAt.get(h.id) ?? null, nowMs, waitMs)
+        if (d === 'hold') {
+          stillHeld.add(h.id)
+          if (!heldAt.has(h.id)) newHolds.add(h.id)
+        } else {
+          sendNow.push(h)
+        }
+      }
+      if (sendNow.length > 0) perRule.set(rule.id, { rule, hits: sendNow })
+    }
+    if (newHolds.size > 0 || stillHeld.size > 0) {
+      console.log(`[notify] AI校正待ち: 新規${newHolds.size}人・継続${stillHeld.size - newHolds.size}人（上限${waitMs / 60_000}分）`)
     }
     if (perRule.size === 0) {
+      await settleHolds(new Set())
       if (!test) await setConfig(sb, 'notify_last_checked_at', nextWatermark)
-      return json(200, { ok: true, matched: 0, checked: cands.length, since: sinceIso, stall, storage })
+      return json(200, { ok: true, matched: 0, held: stillHeld.size, checked: cands.length, since: sinceIso, stall, storage })
     }
 
     // 試し送信の下見。誰が載るかだけ返して送らない
@@ -583,12 +672,16 @@ Deno.serve(async (req) => {
       if (!test) await setConfig(sb, 'notify_last_error',
         `メール送信不可: ${token.error}（設定画面からMicrosoft再連携でMail.Send権限の同意が必要な可能性）`)
       console.error('[notify] token error:', token.error)
+      // 待たせる人は入れておく（ワーカーに先に校正させる）。送れなかった人の待ちは消さない
+      await settleHolds(new Set([...perRule.values()].flatMap(({ hits }) => hits.map((h) => h.id))))
       // last_checked は進めない（同意後に再送させる）
       return json(200, { ok: false, matched: perRule.size, sent: 0, error: 'token' })
     }
 
     let sent = 0
     const errors: string[] = []
+    /** 送信に失敗したルールの人。待ち表から消さずに次に回す */
+    const failedIds = new Set<string>()
     // リンクの宛先。設定が空なら本番の URL（1周で1回だけ引く）
     const appBase = (await getConfig(sb, 'app_base_url')) || DEFAULT_APP_BASE_URL
     for (const { rule, hits } of perRule.values()) {
@@ -627,6 +720,8 @@ Deno.serve(async (req) => {
           `  該当: ${matched.join(', ') || '（スキル以外の条件で合致）'}`,
           `  他のスキル: ${shown.join(', ') || '－'}${more > 0 ? ` ほか${more}件` : ''}`,
           `  開く: ${candidateLink(appBase, h.id)}`,
+          // 校正を待ちきれなかった人（2026-12-01）。値が誤っていることがあると分かるように書く
+          ...(h.llmChecked ? [] : ['  ⚠ AI校正前の値です（スキル年数などが誤っていることがあります）']),
         ].join('\n')
       })
       const body = [
@@ -646,6 +741,7 @@ Deno.serve(async (req) => {
         `【AkiNavi】${test ? '試し送信' : '人材通知'}: ${title}（${hits.length}名）`, body)
       if (err) {
         errors.push(`${rule.id}: ${err}`)
+        for (const h of hits) failedIds.add(h.id)
         continue
       }
       sent++
@@ -662,6 +758,7 @@ Deno.serve(async (req) => {
       )
     }
 
+    await settleHolds(failedIds)
     // 試し送信はウォーターマークもエラー記録も動かさない（本番の通知を飛ばさない）
     if (!test) {
       await setConfig(sb, 'notify_last_checked_at', nextWatermark)

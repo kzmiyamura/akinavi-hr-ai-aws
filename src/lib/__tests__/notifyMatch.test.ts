@@ -11,6 +11,7 @@ import {
   matchesText,
   ruleNeedsText,
   ruleHasCondition,
+  holdDecision,
   type CandidateLite,
   type NotifyRule,
 } from '../../../supabase/functions/notify-candidates/match.ts'
@@ -218,5 +219,25 @@ describe('matchedSkills', () => {
 
   it('スキル条件が無いルールでは空（駅や氏名だけで合致した場合）', () => {
     expect(matchedSkills(rule({ station_keyword: '大阪' }), cand({}))).toEqual([])
+  })
+})
+
+// 通知の前に AI校正を待つ（2026-12-01）。待ちすぎて取りこぼさないことが肝
+describe('holdDecision', () => {
+  const W = 90 * 60_000
+  const now = Date.parse('2026-12-01T10:00:00Z')
+  it('校正済みはすぐ送る', () => {
+    expect(holdDecision(true, null, now, W)).toBe('send')
+    expect(holdDecision(true, now - 10 * 60_000, now, W)).toBe('send')
+  })
+  it('未校正で初めて当たったら待たせる', () => {
+    expect(holdDecision(false, null, now, W)).toBe('hold')
+  })
+  it('上限前は待ち続け、上限を過ぎたら未完了のまま送る', () => {
+    expect(holdDecision(false, now - 89 * 60_000, now, W)).toBe('hold')
+    expect(holdDecision(false, now - W, now, W)).toBe('send_unchecked')
+  })
+  it('上限0は待たない（従来どおり）', () => {
+    expect(holdDecision(false, null, now, 0)).toBe('send')
   })
 })

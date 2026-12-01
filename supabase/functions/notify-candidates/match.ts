@@ -85,6 +85,32 @@ export interface CandidateLite {
   commercialFlow?: string | null
   /** 経歴本文（添付テキスト＋自己PR）。本文キーワード条件の判定に使う */
   text?: string
+  /** 常駐ワーカーの AI校正が済んでいるか（raw_profile._llm_checked_at がある。打ち切りも含む） */
+  llmChecked?: boolean
+}
+
+/**
+ * 通知の前に AI校正を待つかどうか（2026-12-01）。
+ *
+ * - `send`           … 校正済み（または待つ機能が無効）。そのまま送る
+ * - `hold`           … 未校正。notification_hold に入れて送らずに待つ
+ * - `send_unchecked` … 待ち時間の上限を過ぎた。「AI校正未完了」と書いて送る
+ *
+ * 校正が済まないまま待ち続けると、通知そのものを取りこぼす。ワーカーが止まっている日も
+ * あるので、上限を過ぎたら必ず送る（未完了であることは本文に書く）。
+ *
+ * @param heldAt 初めて待たせた時刻（ms）。まだ待たせていなければ null
+ * @param waitMs 待ち時間の上限。0 以下なら待たない（従来どおり即送る）
+ */
+export function holdDecision(
+  llmChecked: boolean,
+  heldAt: number | null,
+  now: number,
+  waitMs: number,
+): 'send' | 'hold' | 'send_unchecked' {
+  if (llmChecked || waitMs <= 0) return 'send'
+  if (heldAt == null) return 'hold'
+  return now - heldAt >= waitMs ? 'send_unchecked' : 'hold'
 }
 
 /** 表記ゆれ吸収: 小文字化 + ピリオド・空白・中点・スラッシュ・ハイフンを除去
