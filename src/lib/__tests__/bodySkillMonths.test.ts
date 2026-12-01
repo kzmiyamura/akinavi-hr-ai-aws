@@ -112,4 +112,42 @@ describe('本文のスキル年数（ヶ月表記）', () => {
     expect(r['Python']).toBe(36)
     expect(r['AWS']).toBe(60)
   })
+
+  it('「N年Mヶ月」の月も足す（年だけで切り捨てていた）', () => {
+    const r = extract('Java(2年2ヶ月) / Python：3年11ヶ月')
+    expect(r['Java']).toBe(26)
+    expect(r['Python']).toBe(47)
+  })
+})
+
+/**
+ * 「Java経験3年8ヶ月」型（2026-12-01 ユーザー指摘・名簿メールの2人）。
+ * 営業メールの見出し「【スキル】※Java経験3年8ヶ月」でよく使う形だが、どのパターンにも
+ * 当たらず Java の年数が空、C言語・C++ は「1年」までしか取れていなかった。
+ */
+describe('本文のスキル年数（「◯◯経験N年Mヶ月」表記）', () => {
+  it('Java経験3年8ヶ月 → 44ヶ月', () => {
+    expect(extract('【スキル】※Java経験3年8ヶ月（エンジニア歴4年4ヶ月）')['Java']).toBe(44)
+  })
+
+  it('C言語は「言語」を残し、C++言語は外す', () => {
+    const r = extract('【スキル】※C言語経験1年9ヶ月 / ※C++言語経験1年2ヶ月')
+    expect(r['C言語']).toBe(21)
+    expect(r['C++']).toBe(14)
+  })
+
+  it('月だけ・約付き・空白入りの名前', () => {
+    const r = extract('Java経験2年10ヶ月 / C#経験8ヶ月 / Salesforce経験約6年 / Windows Server経験4年10ヶ月 / intra-mart経験6年')
+    expect(r['C#']).toBe(8)
+    expect(r['Salesforce']).toBe(72)
+    expect(r['Windows Server']).toBe(58)
+    expect(r['intra-mart']).toBe(72)
+  })
+
+  it('分野や総経験はスキルにしない', () => {
+    const r = extract('Web開発経験3年5ヶ月 / EC開発経験1年 / IT経験10年 / リーダー経験2年')
+    expect(r['Web']).toBeUndefined()
+    expect(r['EC']).toBeUndefined()
+    expect(r['IT']).toBeUndefined()
+  })
 })

@@ -1289,12 +1289,16 @@ function extractSkillYearsFromBodyText(text: string): Record<string, number> {
   text = normalizeDateNotation(text)
   const result: Record<string, number> = {}
 
-  // 全角数字を半角に変換して年数を月数へ
+  // 全角数字を半角に変換して年数を月数へ。「N年Mヶ月」の月も足す
+  // （2026-12-01 まで年しか見ておらず「Java(2年2ヶ月)」が24ヶ月になっていた）
   const parseYearsToMonths = (s: string): number | null => {
-    const m = s.match(/([0-9０-９]+)年/)
+    const m = s.match(/([0-9０-９]+)年(?:\s*([0-9０-９]{1,2})\s*[ヶかカヵｶ]?月)?/)
     if (!m) return null
-    const n = parseInt(m[1].replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 0x30)), 10)
-    return isNaN(n) || n < 1 || n > 40 ? null : n * 12
+    const toN = (x: string) => parseInt(x.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 0x30)), 10)
+    const n = toN(m[1])
+    const mo = m[2] ? toN(m[2]) : 0
+    if (isNaN(n) || n < 1 || n > 40) return null
+    return n * 12 + (mo >= 1 && mo <= 11 ? mo : 0)
   }
 
   // 括弧内の補足・ラベルプレフィックスを除去してスキル名だけ返す
@@ -1386,6 +1390,27 @@ function extractSkillYearsFromBodyText(text: string): Record<string, number> {
     if (!isNaN(yrs) && yrs >= 1 && yrs <= 40 && !isNonSkill(name) && !(name in result)) {
       result[name] = yrs * 12
     }
+  }
+
+  // パターン3e: 「Java経験3年8ヶ月」「C言語経験1年9ヶ月」「C++言語経験1年2ヶ月」「AWS経験8ヶ月」
+  // （2026-12-01 実害・名簿メールの2人）。営業メールの見出し「【スキル】※Java経験3年8ヶ月」で
+  // よく使う形だが、どのパターンにも当たらず Java 経験が空になっていた。
+  // 英字始まりのスキル名に限る（「エンジニア歴」「開発経験」など総経験は別のパターン6で扱う）。
+  // 「C言語」は1文字だと意味を失うので「言語」を残し、それ以外（C++言語・Java言語）は外す。
+  // 名前は「Windows Server」「intra-mart」のように空白1つ・ハイフンを含められる
+  // （含めないと "Server" "mart" だけが残る）。Web・EC・EUC は分野であってスキルではない。
+  const patternKeiken = /(?<![A-Za-z0-9+#.\-])([A-Za-z][A-Za-z0-9+#.\-]{0,19}(?: [A-Z][A-Za-z0-9+#.\-]{1,15})?(?:言語)?)(?:の)?(?:実務|開発)?経験(?:年数)?\s*[：:]?\s*約?\s*((?:[0-9０-９]{1,2}年(?:\s*[0-9０-９]{1,2}\s*[ヶかカヵｶ]月)?)|(?:[0-9０-９]{1,3}\s*[ヶかカヵｶ]月))/g
+  while ((m = patternKeiken.exec(text)) !== null) {
+    let name = m[1]
+    if (name.endsWith('言語') && name.length > 3) name = name.slice(0, -2)
+    if (/^(IT|SE|PG|PM|PL|PMO|TL|SES|Web|EC|EUC|AI)$/i.test(name) || isNonSkill(name) || name in result) continue
+    let months: number | null
+    if (m[2].includes('年')) months = parseYearsToMonths(m[2])
+    else {
+      const mo = parseInt(m[2].replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 0x30)), 10)
+      months = !isNaN(mo) && mo >= 1 && mo <= 360 ? mo : null
+    }
+    if (months) result[name] = months
   }
 
   // パターン3d: 【スキル】セクション後のスラッシュ区切り「Java(約15年以上) / Kotlin(約8年)」
