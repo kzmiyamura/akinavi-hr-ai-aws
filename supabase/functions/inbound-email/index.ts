@@ -1062,8 +1062,8 @@ async function resolveAgentCompanyName(
   }
 }
 
-/** ゼロ幅文字（HTMLメールの装飾由来）。社名を探す前に署名から消す（sigArea のコメント参照） */
-const ZERO_WIDTH_RE = /[​-‍⁠﻿]/g
+// ゼロ幅文字は上の ZERO_WIDTH_RE（フィッシング対策と共用）を使う。
+// ⚠ ここに2つ目の const を置いて**本番の取り込みを起動不能にした**（2026-12-02）
 
 function sanitizeFromCompany(value: string | null | undefined): string | null {
   if (!value) return null
@@ -11735,6 +11735,9 @@ const MULTI_NAME_FIELD_RE = /【[^】]{0,5}(?:氏名|お名前|名前|姓名|氏
 //   素朴に連番で切ると1人が3つに割れる。そこで人の見出しとみなすのは
 //   **連番＋短い氏名＋（最寄駅・年齢・性別）** の形だけに限る。
 const NUMBERED_PERSON_NAME_SRC = '[0-9０-９]{1,2}[．.][ 　]*([A-Za-zＡ-Ｚａ-ｚ][A-Za-zＡ-Ｚａ-ｚ.\\-]{0,9}|[一-龯ぁ-んァ-ヶー]{2,8})[（(][^）)\\n]{0,40}(?:最寄|駅|歳|才|男性|女性)'
+// 1人ぶんのプロフィールの印（splitMultiCandidateBody の「氏名欄が1人目にしか無い名簿」用）
+const PROFILE_RATE_RE = /【[^】\n]{0,6}単[ 　]*[価金][^】\n]{0,6}】|(?:^|\n)[ 　]*[■●▪▶◇◆・]?[ 　]*(?:希望)?単[ 　]*[価金][ 　]*[：:]/
+const PROFILE_PLACE_RE = /【[^】\n]{0,6}(?:最[ 　]*寄|稼[ 　]*働)[^】\n]{0,6}】|(?:^|\n)[ 　]*[■●▪▶◇◆・]?[ 　]*(?:最寄り?駅?|稼働(?:開始|時期)?)[ 　]*[：:]/
 const NUMBERED_PERSON_HEAD_RE = new RegExp(`^[ 　]{0,3}${NUMBERED_PERSON_NAME_SRC}`)
 const NUMBERED_PERSON_NAME_RE = new RegExp(`(?:^|[\\n\\r])[ 　]{0,3}${NUMBERED_PERSON_NAME_SRC}`)
 
@@ -11809,7 +11812,32 @@ function splitMultiCandidateBody(body: string): string[] | null {
       blocks.push(block)
     }
     const blocksWithName = blocks.filter(b => NAME_FIELD_RE.test(b))
-    return blocksWithName.length >= 2 ? blocks : null
+    if (blocksWithName.length >= 2) return blocks
+
+    // ── 氏名欄が1人目にしか無い名簿（2026-12-02 実害・CielZero）──
+    // 「Osa1348 紹介文 / ---- / 【氏名】K【最寄】【単価】… / ---- / Osa0157 紹介文 / ---- /
+    //  【最寄】【単価】…（氏名欄なし）」の形。氏名欄のあるブロックが1つなので分割せず、
+    // **3人が1人（K）に合体**して登録された。C#・Java は2・3人目のスキルなのに K に付き、
+    // 「大阪 C#/Java」の通知ルールで K が通知された（K 本人はインフラPM）。
+    // 人の境目は「単価」と「最寄/稼働」の両方を持つブロック。1人の情報が区切り線で
+    // 章立てされていても、単価と最寄を2回書くことはまず無い。
+    // 直前の区切りが紹介文（項目なし）ならその人の紹介としてブロックの頭に付ける
+    // （管理番号「Osa0157」が経歴書のファイル名と突き合わせる手がかりになる）。
+    const isProfile = (s: string) => PROFILE_RATE_RE.test(s) && PROFILE_PLACE_RE.test(s)
+    const profileBlocks: string[] = []
+    for (let i = 1; i < allParts.length; i++) {
+      const content = allParts[i].trim()
+      if (!isProfile(content)) continue
+      let intro = ''
+      const prev = (allParts[i - 1] ?? '').trim()
+      if (prev && !CANDIDATE_FIELD_RE.test(prev)) {
+        // 前置き（挨拶文込み）なら最後の段落だけ。宛名・挨拶を人の情報に混ぜない
+        intro = i === 1 ? (prev.split(/\n[ 　]*\n/).pop() ?? '').trim() : prev
+        if (intro.length > 800) intro = ''
+      }
+      profileBlocks.push(intro ? `${intro}\n${content}` : content)
+    }
+    return profileBlocks.length >= 2 ? profileBlocks : null
   }
 
   // Pass 1: = と ー のみ（- を除外して laize 形式の内部 ---- による誤分割を防ぐ）

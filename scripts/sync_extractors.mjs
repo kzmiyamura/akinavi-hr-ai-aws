@@ -443,6 +443,7 @@ const TARGET_CONSTS = [
   'ZIP_MAX_ENTRY_BYTES',
   'ZIP_EXT_MIME',
   'KANJI_TO_NUM',             // normalizeShaNum が参照する漢数字表（複数行定義）
+  'PROFILE_RATE_RE', 'PROFILE_PLACE_RE', // splitMultiCandidateBody の「氏名欄が1人目にしか無い名簿」
   'MULTI_CANDIDATE_FIELD_RE', // splitMultiCandidateBody が参照する「人ごとの見出し」判定
   'MULTI_NAME_FIELD_RE',      // 同上（氏名欄の判定）
   // 行頭の連番で人を並べる名簿（「1．ＢＢＫ（最寄駅：…）」）。分割と氏名抽出で共用する
