@@ -588,13 +588,17 @@ async function fetchEmailPage(
     // 復旧モード: 処理後に削除（=削除済みアイテムへ移動）されたメールを、
     // 「削除済みアイテム」フォルダから since 以降で読み直す。既読/削除の副作用は起こさない。
     const sinceDate = since || new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    // 時刻つき（2026-12-02T06:02:00Z）なら日付で丸めずそのまま使う。
+    // 取り込みが15分止まった件（2026-12-02）で、その日の朝からの全件ではなく
+    // 止まっていた時間帯だけを読み直すために足した
+    const sinceIso = /T\d/.test(sinceDate) ? sinceDate : `${sinceDate}T00:00:00Z`
     // バックログ（受信は過去）を今日処理して削除したメールを拾うため、受信日ではなく
     // 「削除済みフォルダへ移動した日時 = lastModifiedDateTime」でフィルタする。
     // DateTimeOffset 型なのでクォートで囲まない。
     url = [
       'https://graph.microsoft.com/v1.0/me/mailFolders/deleteditems/messages',
       `?$top=${MAX_EMAILS_PER_ACCOUNT_FULL}`,
-      `&$filter=lastModifiedDateTime ge ${sinceDate}T00:00:00Z`,
+      `&$filter=lastModifiedDateTime ge ${sinceIso}`,
       '&$select=id,subject,from,body,hasAttachments,receivedDateTime,lastModifiedDateTime,isRead',
       '&$orderby=lastModifiedDateTime asc',
     ].join('')
@@ -829,6 +833,16 @@ async function callInboundEmail(
 
   const json = await res.json().catch(() => ({}))
   console.log(`[poll] inbound-email 応答:`, json)
+  // inbound-email が**起動できなかった**ときは失敗として投げる（呼び出し側が未読に戻し、次回再試行）。
+  // 以前は応答を見ずに「処理済み」として削除済みへ移していたため、2026-12-02 に
+  // inbound-email を起動不能な版で上げた15分間のメールが全部取りこぼされた。
+  // 546（処理中の時間切れ）は投げない: 大きな名簿は毎回時間切れになりうるうえ、
+  // 時間切れでも途中まで保存されている。投げると5分おきに同じメールを永久に回す
+  const bootFailed = res.status === 502 || res.status === 503 ||
+    /BOOT_ERROR|WORKER_ERROR/.test(String((json as Record<string, unknown>)?.code ?? ''))
+  if (bootFailed) {
+    throw new Error(`inbound-email が起動できない (${res.status} ${String((json as Record<string, unknown>)?.code ?? '')})`)
+  }
 }
 
 // ---- アカウント1件のポーリング処理 ----
