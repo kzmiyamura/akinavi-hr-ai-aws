@@ -2904,6 +2904,13 @@ function splitMultiCandidateBody(body){
     // （管理番号「Osa0157」が経歴書のファイル名と突き合わせる手がかりになる）。
     const isProfile = (s) => PROFILE_RATE_RE.test(s) && PROFILE_PLACE_RE.test(s)
     const profileBlocks = []
+    // 先頭の区切り線より前に1人目が書かれている形（挨拶文に続けて1人目）。
+    // 最初の項目行の行頭から切り出す（挨拶文を人の情報に混ぜない）
+    if (isProfile(preamble)) {
+      const at = preamble.search(CANDIDATE_FIELD_RE)
+      const lineStart = at >= 0 ? preamble.lastIndexOf('\n', at) + 1 : 0
+      profileBlocks.push(preamble.slice(lineStart).trim())
+    }
     for (let i = 1; i < allParts.length; i++) {
       const content = allParts[i].trim()
       if (!isProfile(content)) continue
@@ -2912,7 +2919,9 @@ function splitMultiCandidateBody(body){
       if (prev && !CANDIDATE_FIELD_RE.test(prev)) {
         // 前置き（挨拶文込み）なら最後の段落だけ。宛名・挨拶を人の情報に混ぜない
         intro = i === 1 ? (prev.split(/\n[ 　]*\n/).pop() ?? '').trim() : prev
-        if (intro.length > 800) intro = ''
+        // 署名・返信の引用ヘッダは紹介文ではない。住所（大阪府…）が人の居住地に化ける
+        // （控え実測: 返信スレッドで当社の署名がブロックの頭に付いた・2026-12-02）
+        if (intro.length > 800 || /〒|TEL|Tel|E-?Mail|mailto:|https?:\/\/|^From:|^件名[:：]|元のメッセージ/m.test(intro)) intro = ''
       }
       profileBlocks.push(intro ? `${intro}\n${content}` : content)
     }
