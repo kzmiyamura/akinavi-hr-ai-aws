@@ -94,7 +94,24 @@ if (extMatch) {
 
 if (!bodyFields && !attachment) { console.log('解析対象なし（本文が短く添付も無い）'); process.exit(0) }
 
-const { patch, changes } = buildPatch(c, { bodyFields, attachment })
+// skill_master はページングして全件取る（PostgREST は1000行で黙って切る）。
+// 正規化キー集合（skills 追加用）と 正規化キー→正式名（スキル年数の寄せ・捨て用）をワーカーと同じ形で作る
+const master = new Set()
+const skillCanon = new Map()
+for (let from = 0; ; from += 1000) {
+  const rows = await rest(`skill_master?select=name,aliases&limit=1000&offset=${from}`)
+  for (const r of rows) {
+    for (const n of [r.name, ...(r.aliases ?? [])]) {
+      const k = String(n).toLowerCase().replace(/[\s　]/g, '')
+      if (!k) continue
+      master.add(k)
+      if (!skillCanon.has(k) || n === r.name) skillCanon.set(k, r.name)
+    }
+  }
+  if (rows.length < 1000) break
+}
+
+const { patch, changes } = buildPatch(c, { bodyFields, attachment }, { skillCanon })
 if (!patch) {
   console.log('変更なし（AIの出力は既存値と同じ）')
   if (RUN) {
@@ -109,23 +126,13 @@ if (!patch) {
 patch.raw_profile._llm_checked_at = new Date().toISOString()
 patch.raw_profile._llm_stage = 'done'
 
-// skills はワーカーと同じく「skill_master にある未登録スキルの追加のみ」。
-// skill_master はページングして全件取る（PostgREST は1000行で黙って切る）
+// skills はワーカーと同じく「skill_master にある未登録スキルの追加のみ」
 if (attachment?.projects?.length) {
   const techs = techsFromProjects(attachment.projects)
   if (SKILLS_REPLACE) {
     patch.skills = techs
     changes.push('skills(全置換)')
   } else {
-    const master = new Set()
-    for (let from = 0; ; from += 1000) {
-      const rows = await rest(`skill_master?select=name,aliases&limit=1000&offset=${from}`)
-      for (const r of rows) {
-        master.add(String(r.name).toLowerCase().replace(/[\s　]/g, ''))
-        for (const a of r.aliases ?? []) master.add(String(a).toLowerCase().replace(/[\s　]/g, ''))
-      }
-      if (rows.length < 1000) break
-    }
     const merged = mergeSkills(c.skills, techs, master)
     if (merged) { patch.skills = merged; changes.push(`skills(+${merged.length - (c.skills?.length ?? 0)})`) }
   }

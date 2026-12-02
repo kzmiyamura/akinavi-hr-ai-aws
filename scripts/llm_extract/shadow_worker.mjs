@@ -188,20 +188,36 @@ async function cachedAttachment(candidateId, url) {
 
 /** skill_master 全件を正規化キー集合として1度だけ読み込む（skills 追加判定用） */
 let _skillMaster = null
-async function skillMasterSet() {
-  if (_skillMaster) return _skillMaster
+/** normTech(正式名・別名) → 正式名（スキル年数を正式名に寄せ、マスタに無い語を捨てる用） */
+let _skillCanon = null
+async function loadSkillMaster() {
   const s = new Set()
+  const canon = new Map()
   for (let from = 0; ; from += 1000) {
     const rows = await rest(`skill_master?select=name,aliases&limit=1000&offset=${from}`)
     if (!rows?.length) break
     for (const r of rows) {
-      for (const n of [r.name, ...(r.aliases || [])]) { const k = normTech(n); if (k) s.add(k) }
+      for (const n of [r.name, ...(r.aliases || [])]) {
+        const k = normTech(n)
+        if (!k) continue
+        s.add(k)
+        // 正式名どうしの衝突は正式名そのものを優先（別名が他行の正式名を奪わない）
+        if (!canon.has(k) || n === r.name) canon.set(k, r.name)
+      }
     }
     if (rows.length < 1000) break
   }
   _skillMaster = s
+  _skillCanon = canon
   log(`skill_master 読み込み ${s.size}語`)
-  return s
+}
+async function skillMasterSet() {
+  if (!_skillMaster) await loadSkillMaster()
+  return _skillMaster
+}
+async function skillMasterCanon() {
+  if (!_skillCanon) await loadSkillMaster()
+  return _skillCanon
 }
 
 /** AI校正の進行状態を raw_profile._llm_stage に記録する（UI表示用）。
@@ -248,7 +264,7 @@ async function markAttempt(c, err) {
 
 /** LLM の抽出結果を本番 candidates に反映する */
 async function applyToCandidate(c, { bodyFields, attachment }) {
-  const { patch, changes } = buildPatch(c, { bodyFields, attachment })
+  const { patch, changes } = buildPatch(c, { bodyFields, attachment }, { skillCanon: await skillMasterCanon() })
   if (!patch) {
     await markLlmChecked(c)
     log(`  [${c.name}] 変更なし（校正済みの印のみ記録）`)

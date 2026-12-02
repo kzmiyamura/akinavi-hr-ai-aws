@@ -325,7 +325,7 @@ const isEmpty = v => v == null || (typeof v === 'string' && !v.trim())
  * 上書きパッチを組み立てる。
  * 返り値 { patch, changes } — changes が空なら DB を触らない
  */
-export function buildPatch(cand, { bodyFields, attachment }) {
+export function buildPatch(cand, { bodyFields, attachment }, { skillCanon = null } = {}) {
   const rp = { ...(cand.raw_profile || {}) }
   const changes = []
   const backup = { ...(rp._regex_backup || {}) }
@@ -400,8 +400,15 @@ export function buildPatch(cand, { bodyFields, attachment }) {
       rp.projects = projects; changes.push('projects')
     }
     if (Object.keys(sy).length) {
-      stash('skillYears', rp.skillYears ?? null)
-      rp.skillYears = sy; changes.push('skillYears')
+      // 足し合わせの土台は regex の元の値。2回目の校正で前回の AI 値（機器名など）を
+      // 「今の値」として抱え込まないよう、退避があればそちらを使う
+      const base = 'skillYears' in backup ? backup.skillYears : rp.skillYears
+      const merged = mergeSkillYears(base, sy, skillCanon)
+      if (merged.dropped.length) rp._skillYearsDropped = merged.dropped.slice(0, 30)
+      if (!sameSkillYears(rp.skillYears, merged.out)) {
+        stash('skillYears', rp.skillYears ?? null)
+        rp.skillYears = merged.out; changes.push('skillYears')
+      }
     }
   }
 
@@ -440,6 +447,56 @@ export function buildPatch(cand, { bodyFields, attachment }) {
     fields: changes,
   }
   return { patch: { ...top, raw_profile: rp, updated_by: 'llm-overwrite' }, changes }
+}
+
+/**
+ * 経歴書（AI）のスキル年数を、今の値（regex・本文）に**足し合わせる**（2026-12-02）。
+ *
+ * それまでは AI の値で丸ごと置き換えていた。実害:
+ *  - KN: 本文にあった MySQL / PostgreSQL が消え、「タスク」という語が技術として入った
+ *  - Ciel の K: 年数が DIGA・ミキサー・監視カメラ・iPhone…の機器名だけになり、
+ *    「AI校正済み」なのに使える年数が1つも無かった（ユーザー「校正されてないぞ」）
+ * 規則:
+ *  - AI の語は skill_master（正式名＋別名）で正式名に寄せる。**マスタに無い語は捨てる**
+ *    （機器・製品・作業名。マッチングも skill_master でしか照合しないので、残しても当たらない）。
+ *    「Linux(RHEL8,9)」のような括弧付きは括弧の前で引き直す
+ *  - 今の値にあって AI に無いスキルは残す（消さない）
+ *  - 両方にあれば長い方（本文の申告と案件表の暦unionのどちらかが取りこぼしている）
+ * skillCanon（normTech(語) → 正式名）が無いとき（単体テスト等）は寄せも捨てもせず足し合わせだけ。
+ * 単位はどちらも月数。
+ */
+export function mergeSkillYears(current, ai, skillCanon) {
+  const out = {}
+  const dropped = []
+  const canonOf = (k) => {
+    if (!skillCanon) return String(k).trim()
+    const tries = [k, String(k).replace(/[（(].*$/, '')]
+    for (const t of tries) {
+      const c = skillCanon.get(normTech(t))
+      if (c) return c
+    }
+    return null
+  }
+  const put = (k, v) => {
+    const n = Number(v)
+    if (!Number.isFinite(n) || n <= 0 || n > 480) return
+    out[k] = Math.max(out[k] ?? 0, Math.round(n))
+  }
+  if (current && typeof current === 'object' && !Array.isArray(current)) {
+    // 今の値は regex が skill_master で拾ったもの。寄せられれば寄せ、無ければそのまま残す
+    for (const [k, v] of Object.entries(current)) put(canonOf(k) ?? k, v)
+  }
+  for (const [k, v] of Object.entries(ai || {})) {
+    const c = canonOf(k)
+    if (!c) { dropped.push(k); continue }
+    put(c, v)
+  }
+  return { out, dropped }
+}
+
+const sameSkillYears = (a, b) => {
+  const ka = Object.keys(a || {}), kb = Object.keys(b || {})
+  return ka.length === kb.length && ka.every(k => (b || {})[k] === a[k])
 }
 
 /** skill_master に存在し、かつ未登録の AI 技術名を skills に追加する */

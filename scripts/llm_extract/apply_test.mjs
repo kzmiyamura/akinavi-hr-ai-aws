@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   experienceYearsFromProjects, pickBodyFieldsFor, buildPatch, mergeSkills, techsFromProjects, unionMonths,
   isUsableName, genderMeaning, pickExperienceYears, sanitizeClaimedYears, normEmploymentType, normCommercialFlow, bodySkillYearsToMonths,
-  normAiRoles, regexRolesAreWeak,
+  normAiRoles, regexRolesAreWeak, mergeSkillYears,
 } from './apply.mjs'
 
 // ── 役割のAI校正（2026-09-16）──────────────────────────────────────────────
@@ -171,13 +171,13 @@ test('buildPatch: regex値を _regex_backup に退避し、再適用でも壊さ
   const cand = { name: '旧名', experience_years: 3, raw_profile: { skillYears: { Java: 99 } } }
   const first = buildPatch(cand, {
     bodyFields: { name: '新名' },
-    attachment: { projects: [{ start: '2020/01', end: '2024/12', techs: ['Java'] }], skill_years: { Java: 60 } },
+    attachment: { projects: [{ start: '2020/01', end: '2024/12', techs: ['Java'] }], skill_years: { Java: 60, Python: 24 } },
   })
   assert.equal(first.patch.raw_profile._regex_backup.name, '旧名')
   assert.deepEqual(first.patch.raw_profile._regex_backup.skillYears, { Java: 99 })
   assert.equal(first.patch.raw_profile._regex_backup.experience_years, 3)
   assert.equal(first.patch.experience_years, 5)
-  assert.equal(first.patch.raw_profile.skillYears.Java, 60)
+  assert.equal(first.patch.raw_profile.skillYears.Java, 99)   // 両方にあれば長い方（2026-12-02 から置き換えでなく足し合わせ）
 
   // 2回目の上書きでも初回のregex値が保持されること
   const applied = { name: '新名', experience_years: 5, raw_profile: first.patch.raw_profile }
@@ -328,6 +328,34 @@ test('buildPatch: 経歴書が無ければ本文のスキル年数を使う', ()
   })
   assert.deepEqual(patch.raw_profile.skillYears, { Java: 60 })
   assert.ok(changes.some(c => c.startsWith('skillYears')))
+})
+
+// ── スキル年数は置き換えでなく足し合わせ（2026-12-02）──────────────────────
+const CANON = new Map([
+  ['java', 'Java'], ['mysql', 'MySQL'], ['postgresql', 'PostgreSQL'], ['sqlserver', 'SQL Server'],
+  ['linux', 'Linux'], ['windows', 'Windows'], ['windowsserver', 'Windows Server'], ['springboot', 'Spring Boot'],
+])
+
+test('mergeSkillYears: 本文にあったスキルを消さない（KN: MySQL/PostgreSQL が消えた）', () => {
+  const { out } = mergeSkillYears({ Java: 36, MySQL: 12, PostgreSQL: 5 }, { Java: 44, 'Spring Boot': 38 }, CANON)
+  assert.deepEqual(out, { Java: 44, MySQL: 12, PostgreSQL: 5, 'Spring Boot': 38 })
+})
+
+test('mergeSkillYears: マスタに無い語（機器名・作業名）は捨てる（Ciel の K）', () => {
+  const { out, dropped } = mergeSkillYears({}, { DIGA: 1, 'ミキサー': 1, '監視カメラ': 2, 'タスク': 3, WindowsServer: 1, 'Linux(RHEL8,9)': 1 }, CANON)
+  assert.deepEqual(out, { 'Windows Server': 1, Linux: 1 })
+  assert.deepEqual(dropped.sort(), ['DIGA', 'タスク', 'ミキサー', '監視カメラ'].sort())
+})
+
+test('mergeSkillYears: 表記ゆれは正式名に寄せて長い方', () => {
+  const { out } = mergeSkillYears({ 'SQL Server': 21 }, { SQLServer: 6 }, CANON)
+  assert.deepEqual(out, { 'SQL Server': 21 })
+})
+
+test('buildPatch: 2回目の校正は前回のAI値でなく regex の元の値に足す', () => {
+  const cand = { name: 'A.B', raw_profile: { skillYears: { DIGA: 1, Java: 10 }, _regex_backup: { skillYears: { MySQL: 12 } } } }
+  const { patch } = buildPatch(cand, { attachment: { projects: [], skill_years: { Java: 24 } } }, { skillCanon: CANON })
+  assert.deepEqual(patch.raw_profile.skillYears, { MySQL: 12, Java: 24 })
 })
 
 // ── 氏名の妥当性（2026-08-10: 一覧に人名でないものが並んでいた実害）──
