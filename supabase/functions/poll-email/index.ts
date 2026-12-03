@@ -587,18 +587,24 @@ async function fetchEmailPage(
   if (mode === 'recover') {
     // 復旧モード: 処理後に削除（=削除済みアイテムへ移動）されたメールを、
     // 「削除済みアイテム」フォルダから since 以降で読み直す。既読/削除の副作用は起こさない。
-    const sinceDate = since || new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    // 「開始..終了」で終わりも切れる（例: 2026-12-02T06:00:00Z..2026-12-02T06:25:00Z）。
+    // 終わりが無いと「開始以降に削除済みへ移った全メール」＝その後の通常処理分まで
+    // 読み直す（2026-12-03 に30時間分を読み直しかけた）。取り込み済みかの判定は無いので、
+    // 読み直すと AI 校正済みの人が正規表現の値で上書きされうる
+    const [sinceRaw, untilRaw] = String(since || '').split('..')
+    const sinceDate = sinceRaw || new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     // 時刻つき（2026-12-02T06:02:00Z）なら日付で丸めずそのまま使う。
     // 取り込みが15分止まった件（2026-12-02）で、その日の朝からの全件ではなく
     // 止まっていた時間帯だけを読み直すために足した
     const sinceIso = /T\d/.test(sinceDate) ? sinceDate : `${sinceDate}T00:00:00Z`
+    const untilIso = untilRaw ? (/T\d/.test(untilRaw) ? untilRaw : `${untilRaw}T23:59:59Z`) : null
     // バックログ（受信は過去）を今日処理して削除したメールを拾うため、受信日ではなく
     // 「削除済みフォルダへ移動した日時 = lastModifiedDateTime」でフィルタする。
     // DateTimeOffset 型なのでクォートで囲まない。
     url = [
       'https://graph.microsoft.com/v1.0/me/mailFolders/deleteditems/messages',
       `?$top=${MAX_EMAILS_PER_ACCOUNT_FULL}`,
-      `&$filter=lastModifiedDateTime ge ${sinceIso}`,
+      `&$filter=lastModifiedDateTime ge ${sinceIso}${untilIso ? ` and lastModifiedDateTime le ${untilIso}` : ''}`,
       '&$select=id,subject,from,body,hasAttachments,receivedDateTime,lastModifiedDateTime,isRead',
       '&$orderby=lastModifiedDateTime asc',
     ].join('')

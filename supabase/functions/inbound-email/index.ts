@@ -9715,6 +9715,13 @@ interface SourceEntry {
   parentId?: number
   /** 名簿行エントリの場合のみ: 行の氏名（氏名照合ゲート・新規候補者化で使用） */
   rosterRowName?: string
+  /**
+   * 名簿行エントリの場合のみ: その行に書かれた本人の経歴書リンク（Google スプレッドシート等）。
+   * リンク先を取り込めなくても（時間予算切れ・取得失敗）経歴書の場所としては正しいので
+   * resume_url に使う。Visionary AI の名簿は1人1シートで、予算切れの人は経歴書なしで
+   * 登録されていた（2026-11-24〜12-02 控え: 65人中60人が resume_url なし・全員リンクあり）
+   */
+  rowLinkUrl?: string
 }
 
 /**
@@ -11020,6 +11027,7 @@ async function expandRosterEntries(entries: SourceEntry[], ledger: Ledger, linkB
         // 行テキストの埋め込みで登録を継続する（登録漏れよりリンク先情報の欠落を選ぶ）
         ledger.log(rowEntryId, 'C-ROW-LINK-SKIP', `リンク取得予算(${Math.round(linkBudgetMs / 1000)}s)超過`)
         rowEntry.content += `\n${googleLink.url}`
+        rowEntry.rowLinkUrl = googleLink.url
         out.push(rowEntry)
         continue
       }
@@ -11041,11 +11049,14 @@ async function expandRosterEntries(entries: SourceEntry[], ledger: Ledger, linkB
             label: `${entry.label}#${row.name}`,
             content: `${row.rowText}\n${linked.content}`,
             rosterRowName: row.name,
+            rowLinkUrl: googleLink.url,
           }
           // リンク先自体が名簿でも展開しない（深さ1・1人分として扱う）
           if (detectRoster(rowEntry).isRoster) ledger.log(rowEntryId, 'C-DEPTH-CUT', 'リンク先も名簿構造だが展開しない')
         } else {
           ledger.log(rowEntryId, 'C-ROW-LINK-FAIL', googleLink.url.slice(0, 60))
+          // 取れなかっただけで、本人の行に書かれたリンクであることは変わらない
+          rowEntry.rowLinkUrl = googleLink.url
         }
       } else {
         // Box等の認証必須リンクはダウンロードせず、行テキストに残して既存のextractBoxUrlsに拾わせる
@@ -12849,7 +12860,11 @@ Deno.serve(async (req: Request) => {
             const blockSkillNames = blockDbMatchedSkills.map(s => s.name)
 
             // ── Step4: フィールド抽出（件名＋ブロック本文＋マッチ添付テキスト） ──
-            const blockRegexBodyText = decodeHtmlEntities([subject, block, blockAttachLabel].join('\n'))
+            // 名簿（一覧シート）から起こした人には件名を混ぜない。件名はメール本文で紹介された
+            // 1人のもので、一覧の他の人とは無関係（2026-12-03 Visionary AI: 件名の
+            // 「萩原天神駅（大阪府堺市）/27歳/53万円」が一覧の瀬田駅の人に混ざり、県が大阪府になった）
+            const blockIsRosterRow = !!matchedTextContent?.rosterRowName && matchedTextContent.content === block
+            const blockRegexBodyText = decodeHtmlEntities([blockIsRosterRow ? '' : subject, block, blockAttachLabel].join('\n'))
             const blockRegexFields = extractCandidateFieldsRegex(blockRegexBodyText, blockAttachText)
             // 最寄駅 DB 照合で都道府県を確定（テキスト誤抽出も上書き）(#90)
             if (blockRegexFields.nearestStation) {
@@ -12941,6 +12956,8 @@ Deno.serve(async (req: Request) => {
                 blockResumeUrl = await uploadToStorage(uploadName, origAtt.mimeType, origAtt.data)
                 if (blockResumeUrl) console.log(`[multi] Storage upload: ${uploadName} → ${blockResumeUrl}`)
               }
+              // 名簿行（ファイルの実体が無い）なら、行に書かれた本人の経歴書リンクを使う
+              if (!blockResumeUrl && matchedTextContent.rowLinkUrl) blockResumeUrl = matchedTextContent.rowLinkUrl
             } else if (blockNameForMatch) {
               // ケースB: 未確定ブロックが自分1人だけの場合のみ、残り1件の未割当添付を安全に割当。
               // 2人以上が未確定の場合は singleSafeUnassignedEntry が undefined になるため、
