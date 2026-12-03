@@ -2144,6 +2144,23 @@ export function extractPrefectureFromStationText(station: string | null | undefi
 }
 
 /**
+ * 本文中で駅名のすぐ後ろの括弧に書かれた都道府県を返す（「瀬田駅（滋賀県大津市）」→ 滋賀県）。
+ * 「京都府」のように接尾辞まで揃った県名だけを見る。「（JR京都線）」は県ではない。
+ */
+export function findPrefectureNextToStation(station: string | null | undefined, text: string): string | null {
+  if (!station || !text) return null
+  const stem = station.replace(/駅$/, '')
+  if (stem.length < 1) return null
+  const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`${esc}駅?[ 　]*[（(]([^）)\\n]{1,20})[）)]`, 'g')
+  for (const m of text.matchAll(re)) {
+    const hit = PREFECTURES.find((p) => m[1].includes(p))
+    if (hit) return hit
+  }
+  return null
+}
+
+/**
  * 駅名（"八街駅" "八街" 等）からハードコードマップで都道府県を推定する。
  * 不一致時は null を返す（同期）。
  */
@@ -3620,6 +3637,16 @@ function extractCandidateFieldsRegex(
     nearestStation = null
     nearestStationLine = null
   }
+  // 駅のすぐ後ろの括弧に書き手が県を書いていれば、それが一番確か。
+  //   実例（2026-12-03 Visionary AI 名簿）: 「KT_瀬田駅（滋賀県大津市）」なのに、
+  //   件名（別人 TK の「萩原天神駅（大阪府堺市）」）の大阪府が先に出るため大阪府で登録された。
+  //   瀬田駅は滋賀と熊本にあり、駅名だけでは引けない。
+  // 県名は「〜県」まで揃ったものだけ見る（「高槻駅（JR京都線）」を京都府にしない）。
+  const stationPrefHint = findPrefectureNextToStation(nearestStation, bodyText + '\n' + attachText)
+  if (stationPrefHint) {
+    // 下の DB 照合（路線名＋駅名で引く）でも県が明記されたものとして扱わせる
+    nearestStationLine = stationPrefHint + (nearestStationLine ?? '')
+  }
 
   // ── 都道府県 ──────────────────────────────────────────────────
   // ラベル付き抽出を優先し、なければ全文から都道府県リストを検索
@@ -3628,7 +3655,7 @@ function extractCandidateFieldsRegex(
     bodyText, attachText,
     v => PREFECTURES.some(p => v.includes(p)),
     40,
-  ) ?? prefectureFromStation
+  ) ?? prefectureFromStation ?? stationPrefHint
   if (prefecture) {
     // 「大阪府大阪市〜」から都道府県部分だけ取り出す
     const found = PREFECTURES.find(p => prefecture!.includes(p))
@@ -3654,7 +3681,7 @@ function extractCandidateFieldsRegex(
   // 最寄駅から推定できる都道府県があれば最優先で採用する。
   // 送信者署名（東京都町田市等）由来の誤判定を上書きするため、
   // station 推定が一致した場合のみ駅由来を使う。
-  const stationPrefecture = inferPrefectureFromStation(nearestStation)
+  const stationPrefecture = stationPrefHint ?? inferPrefectureFromStation(nearestStation)
   if (stationPrefecture) {
     if (!prefecture || prefecture !== stationPrefecture) {
       prefecture = stationPrefecture

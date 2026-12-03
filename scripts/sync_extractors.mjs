@@ -115,6 +115,7 @@ const TARGET_FUNCTIONS = [
   'isLabelWordName',                  // 見出し語そのものを人名として採らない検閲
   'isInsideParens',                   // 署名の括弧内注記を会社名として拾わないためのガード
   'extractPrefectureFromStationText', // 駅表記に併記された都道府県（推定より優先）
+  'findPrefectureNextToStation',      // 駅のすぐ後ろの括弧に書かれた県（件名の別人の県より優先）
   'inferPrefectureFromStation',       // ハードコードマップによる駅→県の推定
   'isZipAttachment',        // ZIP添付の判定（octet-stream で来るので拡張子も見る）
   'planZipEntries',         // ZIP内エントリの採否（展開本体は expandZipAttachments 側）

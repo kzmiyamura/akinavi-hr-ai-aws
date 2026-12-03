@@ -12,7 +12,7 @@
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { join, dirname } from 'path'
-import { extractPrefectureFromStationText, stationNameCandidates } from './_extractors.gen.mjs'
+import { extractPrefectureFromStationText, findPrefectureNextToStation, stationNameCandidates } from './_extractors.gen.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DB = JSON.parse(readFileSync(join(__dirname, '../supabase/functions/inbound-email/station_data.json'), 'utf8'))
@@ -63,6 +63,22 @@ check("ハードコードから '町田': '神奈川県' が消えている（�
   const hit = cands.find(c => DB[c])
   check('保土ヶ谷: 正規化フォールバックでDB命中する',
     !!hit && DB[hit].every(e => e.prefecture === '神奈川県'), `命中=${hit}`)
+}
+
+// ── 6. 駅のすぐ後ろの括弧の県（2026-12-03 Visionary AI 名簿） ──
+// 件名は別人（TK・萩原天神駅（大阪府堺市））で、全文の最初の県が大阪府だった
+{
+  const text = '【1月〜】… / 萩原天神駅（大阪府堺市）/ 27歳男性\n）KT_瀬田駅（滋賀県大津市）\n　Java経験3年7ヶ月'
+  check('括弧の県: 瀬田駅（滋賀県大津市）→ 滋賀県（件名の大阪府ではない）',
+    findPrefectureNextToStation('瀬田駅', text) === '滋賀県')
+  check('括弧の県: 駅名に「駅」が無くても引ける',
+    findPrefectureNextToStation('瀬田', text) === '滋賀県')
+  check('括弧の県: （JR京都線）は県ではない',
+    findPrefectureNextToStation('高槻駅', '最寄：高槻駅（JR京都線）') === null)
+  check('括弧の県: 括弧が無ければ null',
+    findPrefectureNextToStation('瀬田駅', '最寄：瀬田駅 徒歩5分　大阪府在住') === null)
+  check('括弧の県: 他の駅の括弧は見ない',
+    findPrefectureNextToStation('瀬田駅', text.replace('瀬田駅（滋賀県大津市）', '瀬田駅')) === null)
 }
 
 const failed = results.filter(r => !r.ok)
