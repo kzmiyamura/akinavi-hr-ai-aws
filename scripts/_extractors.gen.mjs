@@ -5168,7 +5168,8 @@ function extractNameFallbackRaw(text){
   // 直後が英数字でなければマッチ（】 _ スペース 末尾 等）
   // 地名・国名略称（例: 「アメリカC.A.」＝カリフォルニア州）を候補者名として誤認識しないよう除外
   const KNOWN_PLACE_ABBR = new Set(['CA', 'NY', 'UK', 'US', 'DC', 'LA', 'UAE', 'EU'])
-  const initialRe = /\b([A-Z][　 ・.][A-Z])(?![a-zA-Z0-9])/g
+  // 「C・C++」「C・C#」は言語の列挙（2026-12-03 件名「C・C++・Python」が氏名「C・C」になった）
+  const initialRe = /\b([A-Z][　 ・.][A-Z])(?![a-zA-Z0-9+#＋＃])/g
   let initialMatch
   while ((initialMatch = initialRe.exec(text)) !== null) {
     const normalized = initialMatch[1].replace(/[　 ・.]/g, '')

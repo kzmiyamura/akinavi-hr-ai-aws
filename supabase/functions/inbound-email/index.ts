@@ -2909,7 +2909,8 @@ function extractNameFallbackRaw(text: string): string | null {
   // 直後が英数字でなければマッチ（】 _ スペース 末尾 等）
   // 地名・国名略称（例: 「アメリカC.A.」＝カリフォルニア州）を候補者名として誤認識しないよう除外
   const KNOWN_PLACE_ABBR = new Set(['CA', 'NY', 'UK', 'US', 'DC', 'LA', 'UAE', 'EU'])
-  const initialRe = /\b([A-Z][　 ・.][A-Z])(?![a-zA-Z0-9])/g
+  // 「C・C++」「C・C#」は言語の列挙（2026-12-03 件名「C・C++・Python」が氏名「C・C」になった）
+  const initialRe = /\b([A-Z][　 ・.][A-Z])(?![a-zA-Z0-9+#＋＃])/g
   let initialMatch: RegExpExecArray | null
   while ((initialMatch = initialRe.exec(text)) !== null) {
     const normalized = initialMatch[1].replace(/[　 ・.]/g, '')
@@ -12901,13 +12902,23 @@ Deno.serve(async (req: Request) => {
             //     もう1件は氏名「EC2」。どちらも スキル・単価・年齢・駅・役割が全部 空。
             //   名前が取れないブロックは下のガードで落ちるのが正しい。
             //   役割・業界・スキル年数でも同じ理由で件名を除外している。
+            // フォールバックの探索にも件名を混ぜない（blockRegexBodyText は件名入り）。
+            //   実害（2026-12-03 Ciel 3人名簿）: 件名「…/C・C++・Pythonエンジニア」の
+            //   「C・C」がイニシャルとして2人の氏名になった
+            // 氏名欄が無く、ブロックの先頭行が紹介会社の管理番号（「Osa0157」）だけの名簿は
+            // それを氏名の代わりにする（経歴書の氏名欄は「F」「H」の1文字で使えない）
+            const blockMgmtNo = block.match(/^[ 　]*([A-Za-z]{2,5}[-_]?\d{3,6})[ 　]*(?:\r?\n|$)/)?.[1] ?? null
             const blockResolvedNameRaw = blockMetas[blockIdx].name
               ?? blockRegexFields.name
-              ?? extractNameFallback([blockRegexBodyText, blockAttachText].join('\n'))
+              ?? extractNameFallback([blockProseText, blockAttachText].join('\n'))
+              ?? blockMgmtNo
               ?? '不明'
             // 氏名の全角英数字は半角へ正規化（「ＳＡ」と「SA」を同一人物として dedup させる。
             // 同一名簿内で同じ人が全角/半角で2ブロックに分かれ重複登録される実害があった: ai-more）
-            const blockResolvedName = cleanDisplayName(
+            // 管理番号を氏名の代わりにしたときは cleanDisplayName を通さない。
+            // ④が「Osa0157」→「Osa」に削り、同じ会社の Osa 番号の人が全員1人に統合されてしまう
+            const usedMgmtNo = blockMgmtNo != null && blockResolvedNameRaw === blockMgmtNo
+            const blockResolvedName = usedMgmtNo ? blockMgmtNo : cleanDisplayName(
               blockResolvedNameRaw.replace(/[Ａ-Ｚａ-ｚ０-９]/g, c =>
                 String.fromCharCode(c.charCodeAt(0) - 0xFEE0)))
             // 名前が取れないブロックは署名・フッター等とみなしてスキップ

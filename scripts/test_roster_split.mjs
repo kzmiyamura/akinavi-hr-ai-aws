@@ -135,6 +135,16 @@ const MACRO_BODY = [
   ok('技術名の連番を氏名にしない', extractNameFallback(line) !== 'Java',
     `got ${JSON.stringify(extractNameFallback(line))}`)
 }
+{
+  // 2026-12-03 Ciel: 件名「…/C・C++・Pythonエンジニア」の「C・C」が2人の氏名になった
+  const subj = '【弊社注力要員のご紹介/PMP保有/組込開発35年以上/C・C++・Pythonエンジニア】'
+  ok('「C・C++」をイニシャルにしない', extractNameFallback(subj) === null,
+    `got ${JSON.stringify(extractNameFallback(subj))}`)
+  ok('「C・C#」をイニシャルにしない', extractNameFallback('言語：C・C#') === null,
+    `got ${JSON.stringify(extractNameFallback('言語：C・C#'))}`)
+  ok('普通のイニシャルは拾う（T・Y）', extractNameFallback('担当 T・Y（30歳）') === 'T・Y',
+    `got ${JSON.stringify(extractNameFallback('担当 T・Y（30歳）'))}`)
+}
 
 console.log('\n=== 件名の役割が全員に漏れないこと ===')
 // 2026-08-29 実測: 件名「【弊社直人材】PMO/生保/小売/…」で21人全員にPMOが付いた。
