@@ -77,6 +77,10 @@ check("ハードコードから '町田': '神奈川県' が消えている（�
     findPrefectureNextToStation('高槻駅', '最寄：高槻駅（JR京都線）') === null)
   check('括弧の県: 括弧が無ければ null',
     findPrefectureNextToStation('瀬田駅', '最寄：瀬田駅 徒歩5分　大阪府在住') === null)
+  check('括弧の県: 転居予定の県は居住地ではない',
+    findPrefectureNextToStation('東新宿駅', '【最寄】東新宿駅（2027年1月頃に大分県へ転居予定）') === null)
+  check('括弧の県: 同名駅を書き手の県で判別（香川駅（神奈川県））',
+    findPrefectureNextToStation('香川駅', '【最 寄】香川駅（神奈川県）') === '神奈川県')
   check('括弧の県: 他の駅の括弧は見ない',
     findPrefectureNextToStation('瀬田駅', text.replace('瀬田駅（滋賀県大津市）', '瀬田駅')) === null)
 }

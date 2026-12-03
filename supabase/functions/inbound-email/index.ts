@@ -2154,6 +2154,9 @@ export function findPrefectureNextToStation(station: string | null | undefined, 
   const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const re = new RegExp(`${esc}駅?[ 　]*[（(]([^）)\\n]{1,20})[）)]`, 'g')
   for (const m of text.matchAll(re)) {
+    // 「東新宿駅（2027年1月頃に大分県へ転居予定）」「千葉駅（2月から滋賀県へ転居予定）」は
+    // 今の居住地ではない（2026-12-03 控えで実測した食い違い4件のうち2件）
+    if (/転居|引[っ]?越|移住|出身|実家|予定/.test(m[1])) continue
     const hit = PREFECTURES.find((p) => m[1].includes(p))
     if (hit) return hit
   }
