@@ -26,6 +26,12 @@ Deno.test('matchesRule', () => {
   // 大阪ルールの `Java` が `JavaScript` を拾っていた（62人中48人が通知対象・うち14人は誤通知）
   assert('Java は JavaScript に一致しない',
     !matchesRule(rule({ skill_keywords: ['Java'] }), cand({ skills: ['JavaScript'] })))
+  assert('Java は空白で割った「Java Script」「JAVA SCRIPT」にも一致しない',
+    !matchesRule(rule({ skill_keywords: ['Java'] }), cand({ skills: ['Java Script', 'JAVA SCRIPT', 'Java_Script'] })))
+  assert('「Java Script」があっても本物の Java があれば通知する',
+    matchesRule(rule({ skill_keywords: ['Java'] }), cand({ skills: ['Java Script', 'Java'] })))
+  assert('「Oracle Java SE」は Java に一致する（後ろが script ではない）',
+    matchesRule(rule({ skill_keywords: ['Java'] }), cand({ skills: ['Oracle Java SE'] })))
   assert('JavaScript しか無くても他のキーワードで拾えるなら通知する',
     matchesRule(rule({ skill_keywords: ['Java', 'C#'] }), cand({ skills: ['JavaScript', 'C#'] })))
   assert('Go は MongoDB / Django に一致しない',

@@ -139,8 +139,20 @@ const WORD_CHARS = 'a-zA-Z0-9#+'
 function skillMatches(keyword: string, skill: string): boolean {
   const esc = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const wordRe = new RegExp(`(^|[^${WORD_CHARS}])${esc}([^${WORD_CHARS}]|$)`, 'i')
-  if (wordRe.test(skill)) return true
+  if (wordRe.test(skill) && !splitScript(esc, skill)) return true
   return norm(keyword) === norm(skill)
+}
+
+/**
+ * `Java Script` / `JAVA SCRIPT` のように**空白で割った JavaScript** か。
+ *
+ * 語境界の判定だけだと、空白が区切りになって `Java` に一致してしまう。
+ * 控えの実測（2026-12-04・全期間）で skills に `Java Script` 3人・`JAVA SCRIPT` 1人。
+ * 通知済み 260件（控えで引けた 192件）に該当者はいなかったが、
+ * 大阪ルールの `Java` で JavaScript の人に送る穴として残っていた。
+ */
+function splitScript(esc: string, skill: string): boolean {
+  return new RegExp(`(^|[^${WORD_CHARS}])${esc}[\\s　_-]+script([^${WORD_CHARS}]|$)`, 'i').test(skill)
 }
 
 /** 条件が1つも指定されていないルールは何にもマッチしない（全員通知の暴発防止） */
