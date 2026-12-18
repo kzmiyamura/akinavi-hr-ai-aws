@@ -12,6 +12,7 @@ import {
   updateNotificationRule,
   COMMERCIAL_FLOW_OPTIONS,
   EMPLOYMENT_TYPE_OPTIONS,
+  WORK_STYLE_OPTIONS,
   type NotificationRule,
   type NotificationRuleInput,
 } from '../lib/db/notificationRules'
@@ -38,13 +39,15 @@ interface FormState {
   // ── 2026-10-12 追加。選択形式なので配列で持つ（空=指定なし） ────────────────
   employment_types: string[]
   commercial_flows: string[]
+  // ── 2026-12-18 追加。出社のある案件に「リモート希望」の人が通知された ────────
+  work_styles: string[]
 }
 
 const EMPTY_FORM: FormState = {
   label: '', name_keyword: '', skills: '', station_keyword: '', notify_email: '',
   age_min: '', age_max: '', experience_years_min: '', skill_years_min: '',
   exclude_level_c: false, text_keywords: '', include_unknown: true,
-  employment_types: [], commercial_flows: [],
+  employment_types: [], commercial_flows: [], work_styles: [],
 }
 
 /** 選択肢を1つ入れ替える（チェックボックスの ON/OFF） */
@@ -80,6 +83,7 @@ function toInput(form: FormState): NotificationRuleInput {
     include_unknown: form.include_unknown,
     employment_types: form.employment_types,
     commercial_flows: form.commercial_flows,
+    work_styles: form.work_styles,
   }
 }
 
@@ -92,6 +96,7 @@ function validate(form: FormState): string | null {
     || form.experience_years_min.trim() !== '' || form.skill_years_min.trim() !== ''
     || form.exclude_level_c || form.text_keywords.trim() !== ''
     || form.employment_types.length > 0 || form.commercial_flows.length > 0
+    || form.work_styles.length > 0
   if (!hasCondition) return '条件を1つ以上指定してください'
   const lo = toNum(form.age_min), hi = toNum(form.age_max)
   // 入れ違えると常に0件になり、原因が分からないまま「通知が来ない」と言われる
@@ -166,6 +171,7 @@ export function NotificationsPage({ dataEnv, nickname }: Props) {
       include_unknown: rule.include_unknown,
       employment_types: rule.employment_types ?? [],
       commercial_flows: rule.commercial_flows ?? [],
+      work_styles: rule.work_styles ?? [],
     })
     setFormError(null)
   }
@@ -338,6 +344,34 @@ export function NotificationsPage({ dataEnv, nickname }: Props) {
               （下の「値が取れていない人材を除く」で変えられます）
             </p>
           )}
+          {/* 働き方（2026-12-18）。出社のある案件なら「併用可」「常駐可」を選ぶと
+              フルリモート希望の人を外せる。値は人材タブの Wifi 印と同じ */}
+          <div className="text-xs text-gray-500 space-y-1">
+            <span>働き方（いずれか・無選択なら指定なし）</span>
+            <div className="flex flex-wrap gap-2">
+              {WORK_STYLE_OPTIONS.map((v) => {
+                const on = form.work_styles.includes(v)
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setForm({ ...form, work_styles: toggle(form.work_styles, v) })}
+                    className={`rounded-full border px-4 min-h-10 text-xs transition-colors ${
+                      on ? 'bg-amber-600 border-amber-600 text-white' : 'bg-white border-gray-300 text-gray-600 hover:border-gray-400'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                )
+              })}
+            </div>
+            {form.work_styles.length > 0 && (
+              <p className="text-[11px] text-gray-400">
+                出社のある案件なら「併用可」「常駐可」を選ぶと、リモート希望の人を外せます。
+                働き方は約56%しか取れていません。既定では取れていない人も通します
+              </p>
+            )}
+          </div>
           <label className="flex items-start gap-2 text-xs text-gray-600">
             <input type="checkbox" className="mt-0.5" checked={form.exclude_level_c}
               onChange={(e) => setForm({ ...form, exclude_level_c: e.target.checked })} />
@@ -438,6 +472,9 @@ export function NotificationsPage({ dataEnv, nickname }: Props) {
                 )}
                 {(rule.employment_types ?? []).length > 0 && (
                   <span>雇用形態: <b className="text-gray-700">{rule.employment_types.join(' / ')}</b>のいずれか</span>
+                )}
+                {(rule.work_styles ?? []).length > 0 && (
+                  <span>働き方: <b className="text-gray-700">{rule.work_styles.join(' / ')}</b>のいずれか</span>
                 )}
                 {rule.exclude_level_c && <span className="text-amber-700">従事どまりを除く</span>}
                 {!rule.include_unknown && <span className="text-amber-700">値が不明な人を除く</span>}

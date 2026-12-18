@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { COMMERCIAL_FLOW_OPTIONS, EMPLOYMENT_TYPE_OPTIONS } from '../db/notificationRules'
+import { COMMERCIAL_FLOW_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WORK_STYLE_OPTIONS } from '../db/notificationRules'
 
 /**
  * 通知ルールの「商流」「雇用形態」の選択肢が、画面と Edge Function でズレていないか。
@@ -33,6 +33,21 @@ describe('通知ルールの選択肢が画面と Edge Function で一致して�
 
   it('商流', () => {
     expect(arrayLiteral('COMMERCIAL_FLOWS')).toEqual([...COMMERCIAL_FLOW_OPTIONS])
+  })
+
+  it('働き方', () => {
+    expect(arrayLiteral('WORK_STYLES')).toEqual([...WORK_STYLE_OPTIONS])
+  })
+
+  it('働き方の選択肢が inbound-email の付ける値と揃っている', () => {
+    // deriveWorkStyleTag が作らない値を出すと、選べるのに誰も当たらない
+    const extractor = readFileSync(
+      resolve(__dirname, '../../../supabase/functions/inbound-email/index.ts'),
+      'utf8',
+    )
+    for (const v of WORK_STYLE_OPTIONS) {
+      expect(extractor, `inbound-email が「${v}」を作らない`).toContain(`'${v}'`)
+    }
   })
 
   it('商流の丸め（flowBucket）が選択肢だけを返す', () => {

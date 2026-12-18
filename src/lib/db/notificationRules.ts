@@ -30,6 +30,11 @@ export interface NotificationRuleFilters {
    * 「自社正社員」は employment_types=['正社員'] と併せて指定する（prod 352人）
    */
   commercial_flows: string[]
+  /**
+   * 働き方（複数選択・中は OR）。空=指定なし（2026-12-18）。
+   * 値は raw_profile.workStyleTag。未取得が約44%なので扱いは include_unknown に従う
+   */
+  work_styles: string[]
 }
 
 /**
@@ -39,6 +44,8 @@ export interface NotificationRuleFilters {
  */
 export const EMPLOYMENT_TYPE_OPTIONS = ['フリーランス', '正社員', '契約社員', '派遣社員', '業務委託'] as const
 export const COMMERCIAL_FLOW_OPTIONS = ['自社', '1社先', '2社先以降'] as const
+/** 働き方。match.ts の WORK_STYLES と同じ（ズレは notificationRuleOptions.test.ts で検出） */
+export const WORK_STYLE_OPTIONS = ['リモート希望', '併用可', '常駐可'] as const
 
 export interface NotificationRule extends NotificationRuleFilters {
   id: string
@@ -91,6 +98,7 @@ export async function listNotificationRules(dataEnv: DataEnv): Promise<Notificat
     include_unknown: row.include_unknown ?? true,
     employment_types: Array.isArray(row.employment_types) ? row.employment_types : [],
     commercial_flows: Array.isArray(row.commercial_flows) ? row.commercial_flows : [],
+    work_styles: Array.isArray(row.work_styles) ? row.work_styles : [],
   })) as NotificationRule[]
 }
 

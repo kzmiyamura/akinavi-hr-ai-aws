@@ -50,7 +50,7 @@ const MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000
  */
 const NOTIFY_LLM_WAIT_DEFAULT_MIN = 90
 /** 通知判定に使う列。窓の取得と「待ち時間を過ぎた人」の取得で共有する（文字列リテラルのまま＝型推論が効く） */
-const CANDIDATE_COLS = 'id, name, candidate_no, skills, data_env, created_at, updated_at, experience_years, st:raw_profile->>nearestStation, pf:raw_profile->>prefecture, ag:raw_profile->>age, sy:raw_profile->skillYears, lv:raw_profile->_roleLevels, et:raw_profile->>employmentType, cf:raw_profile->>commercialFlow, chk:raw_profile->>_llm_checked_at'
+const CANDIDATE_COLS = 'id, name, candidate_no, skills, data_env, created_at, updated_at, experience_years, st:raw_profile->>nearestStation, pf:raw_profile->>prefecture, ag:raw_profile->>age, sy:raw_profile->skillYears, lv:raw_profile->_roleLevels, et:raw_profile->>employmentType, cf:raw_profile->>commercialFlow, ws:raw_profile->>workStyleTag, chk:raw_profile->>_llm_checked_at'
 /** 1周回で見る人材の上限。超えた分は捨てずに次周へ繰り越す（下の processedUpTo 参照） */
 const CANDIDATE_FETCH_LIMIT = 300
 /** 試し送信で見る人数の上限。prod は保持7日で約2,000人なので、全員を見られる値にしておく */
@@ -432,7 +432,7 @@ Deno.serve(async (req) => {
       // 2026-10-01 追加の条件列も読む。ルール行は数十件しかないので列を足しても軽い。
       // ⚠ 文字列を連結して渡さないこと。supabase-js は select の**文字列リテラル**から
       //   戻り値の型を組み立てるので、連結すると GenericStringError[] に化けて deno check が落ちる
-      .select('id, label, name_keyword, skill_keywords, station_keyword, notify_email, enabled, data_env, age_min, age_max, experience_years_min, skill_years_min, exclude_level_c, text_keywords, include_unknown, employment_types, commercial_flows')
+      .select('id, label, name_keyword, skill_keywords, station_keyword, notify_email, enabled, data_env, age_min, age_max, experience_years_min, skill_years_min, exclude_level_c, text_keywords, include_unknown, employment_types, commercial_flows, work_styles')
       .eq('enabled', true)
     if (ruleErr) {
       if (/notification_rules/.test(ruleErr.message)) {
@@ -508,6 +508,7 @@ Deno.serve(async (req) => {
       roleLevels: toStringMap(row.lv),
       employmentType: row.et == null ? null : String(row.et),
       commercialFlow: row.cf == null ? null : String(row.cf),
+      workStyle: row.ws == null ? null : String(row.ws),
       // 打ち切り（_llm_stage='failed'）にも印は付く。それ以上待っても校正されないので「済み」扱い
       llmChecked: row.chk != null && String(row.chk) !== '',
       // 経歴本文はここでは引かない（重い）。text は undefined のままにしておき、
@@ -718,6 +719,7 @@ Deno.serve(async (req) => {
         // 名前を付けていないルールでも、何で絞ったかが件名で分かるようにする
         (rule.commercial_flows ?? []).filter((s) => s.trim() !== '').join('/'),
         (rule.employment_types ?? []).filter((s) => s.trim() !== '').join('/'),
+        (rule.work_styles ?? []).filter((s) => s.trim() !== '').join('/'),
       ].filter(Boolean).join(' / ')
       // 「なぜ通知されたか」を先に出す（2026-09-01）。
       // 以前はスキルを先頭10件だけ並べており、24個中23番目に Java がある人が
@@ -740,6 +742,7 @@ Deno.serve(async (req) => {
         const attrs: string[] = []
         if (wantsFlow) attrs.push(flowBucket(h.commercialFlow) ?? '商流不明')
         if (wantsEmp) attrs.push((h.employmentType ?? '').trim() || '雇用形態不明')
+        if ((rule.work_styles ?? []).some((s) => s.trim() !== '')) attrs.push((h.workStyle ?? '').trim() || '働き方不明')
         return [
           `・${no ? `${no} ` : ''}${h.name}${h.station.trim() ? `（${h.station.trim()}）` : ''}`
             + `${attrs.length > 0 ? ` ［${attrs.join('・')}］` : ''}`,

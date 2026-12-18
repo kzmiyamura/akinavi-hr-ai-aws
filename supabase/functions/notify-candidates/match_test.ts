@@ -138,6 +138,17 @@ Deno.test('matchesRule: 雇用形態・商流', () => {
   assert('2社先以降を選ぶと自社の人は通らない',
     !matchesRule(rule({ commercial_flows: ['2社先以降'] }), proper))
 
+  // 働き方（2026-12-18）。出社のある案件に「リモート希望」の人が通知された
+  const officeOk = rule({ work_styles: ['併用可', '常駐可'] })
+  assert('働き方だけでも条件として成立する', ruleHasCondition(officeOk))
+  assert('併用可・常駐可を選ぶとリモート希望の人は通らない',
+    !matchesRule(officeOk, cand({ workStyle: 'リモート希望' })))
+  assert('併用可の人は通る', matchesRule(officeOk, cand({ workStyle: '併用可' })))
+  assert('常駐可の人は通る', matchesRule(officeOk, cand({ workStyle: '常駐可' })))
+  assert('既定では働き方が未取得の人も通す（未取得44%）', matchesRule(officeOk, cand({ workStyle: null })))
+  assert('include_unknown=false なら働き方が未取得の人は落とす',
+    !matchesRule(rule({ work_styles: ['常駐可'], include_unknown: false }), cand({ workStyle: null })))
+
   // 他の条件と組み合わせても壊れない
   assert('スキル+自社正社員 の複合',
     matchesRule(rule({ skill_keywords: ['Java'], commercial_flows: ['自社'], employment_types: ['正社員'] }),

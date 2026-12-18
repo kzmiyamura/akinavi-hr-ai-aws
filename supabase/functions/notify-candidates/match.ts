@@ -34,7 +34,17 @@ export interface NotifyRule {
    * 「自社正社員」は employment_types=['正社員'] と併せて指定する（prod 352人）
    */
   commercial_flows?: string[] | null
+  // ── 2026-12-18 追加。出社前提の案件に「フルリモート希望」の人が通知された ──────
+  /**
+   * 働き方（リモート希望/併用可/常駐可）。空=指定なし・中は OR。
+   * 値は raw_profile.workStyleTag＝人材タブの Wifi 印・人材マップの絞りと同じ。
+   * 未取得が多い（2026-10-20 実測44%）ので、未取得の扱いは include_unknown に従う
+   */
+  work_styles?: string[] | null
 }
+
+/** 働き方の選択肢。inbound-email の deriveWorkStyleTag が付ける値と同じ集合 */
+export const WORK_STYLES = ['リモート希望', '併用可', '常駐可'] as const
 
 /** 雇用形態の選択肢。画面と判定で同じ集合を使う（prod 実測の出現順） */
 export const EMPLOYMENT_TYPES = ['フリーランス', '正社員', '契約社員', '派遣社員', '業務委託'] as const
@@ -83,6 +93,8 @@ export interface CandidateLite {
   employmentType?: string | null
   /** 商流（raw_profile.commercialFlow）。`自社` / `N社先`。85.0%しか取れていない */
   commercialFlow?: string | null
+  /** 働き方（raw_profile.workStyleTag）。リモート希望 / 併用可 / 常駐可。取れていなければ null */
+  workStyle?: string | null
   /** 経歴本文（添付テキスト＋自己PR）。本文キーワード条件の判定に使う */
   text?: string
   /** 常駐ワーカーの AI校正が済んでいるか（raw_profile._llm_checked_at がある。打ち切りも含む） */
@@ -168,6 +180,7 @@ export function ruleHasCondition(rule: NotifyRule): boolean {
     || (rule.text_keywords ?? []).some((k) => k.trim() !== '')
     || (rule.employment_types ?? []).some((k) => k.trim() !== '')
     || (rule.commercial_flows ?? []).some((k) => k.trim() !== '')
+    || (rule.work_styles ?? []).some((k) => k.trim() !== '')
 }
 
 /**
@@ -325,6 +338,18 @@ export function matchesRule(rule: NotifyRule, cand: CandidateLite): boolean {
     if (bucket == null) {
       if (!unknownOk) return false
     } else if (!flows.includes(bucket)) {
+      return false
+    }
+  }
+
+  // 働き方（2026-12-18）。出社のある案件で「併用可・常駐可」を選ぶと、
+  // 「リモート希望」の人を外せる（次世代SCM案件の通知に NT・H.T が入っていた）
+  const styles = (rule.work_styles ?? []).map((s) => s.trim()).filter((s) => s !== '')
+  if (styles.length > 0) {
+    const v = (cand.workStyle ?? '').trim()
+    if (v === '') {
+      if (!unknownOk) return false
+    } else if (!styles.includes(v)) {
       return false
     }
   }
