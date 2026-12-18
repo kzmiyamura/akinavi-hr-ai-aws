@@ -7,7 +7,7 @@
 // 「取引先に常駐し小規模案件のメンテナンスが中心」が入っていた。
 //
 // 実行: node scripts/workstyle_selftest.mjs
-import { extractWorkStyleNote } from './_extractors.gen.mjs'
+import { extractWorkStyleNote, deriveWorkStyleTag } from './_extractors.gen.mjs'
 
 let pass = 0, fail = 0
 const t = (label, got, expect) => {
@@ -76,6 +76,23 @@ t('件名装飾は拾わない',
   extractWorkStyleNote('★要員即日／PMO／経験7年／フルリモート可／即日', ''), null)
 t('最寄駅の行は拾わない',
   extractWorkStyleNote('最寄：新宿駅（常駐可）', ''), null)
+
+// ── 2026-12-18 次世代SCM案件で本命2人がフルリモート希望なのに印が付いていなかった ──
+t('最寄駅のかっこに書いたリモート希望は拾う（KA）',
+  extractWorkStyleNote('【所　属】：弊社社員\n【最　寄】：JR神戸線 鷹取駅 (フルリモート希望)\n【稼　働】：即日～', ''), 'フルリモート希望')
+t('【ラベル】で始まり（…）で終わる行は見出しではない（FM）',
+  extractWorkStyleNote('FM＠大正（大阪）\n【出社条件】 フルリモート希望（オンボーディング時は東京へ1週間程度出社可、関西圏は訪問可）\n【単価】 100万〜', ''),
+  '出社条件 フルリモート希望（オンボーディング時は東京へ1週間程度出社可')
+t('FM の本文から付く印はリモート希望',
+  deriveWorkStyleTag(extractWorkStyleNote('【出社条件】 フルリモート希望（オンボーディング時は東京へ1週間程度出社可、関西圏は訪問可）', '')), 'リモート希望')
+t('KA の本文から付く印はリモート希望',
+  deriveWorkStyleTag(extractWorkStyleNote('【最　寄】：JR神戸線 鷹取駅 (フルリモート希望)', '')), 'リモート希望')
+t('対になった括弧だけの行は従来どおり見出し',
+  extractWorkStyleNote('《セキュリティ・NW／リモート併用》', ''), null)
+t('オンボーディング時だけ出社可はリモート希望',
+  deriveWorkStyleTag('フルリモート希望（オンボーディング時は東京へ1週間程度出社可、関西圏は訪問可）'), 'リモート希望')
+t('最寄駅かっこのフルリモート希望はリモート希望', deriveWorkStyleTag('フルリモート希望'), 'リモート希望')
+t('リモート併用希望＞常駐可能は併用可（TO）', deriveWorkStyleTag('通勤：リモート併用希望＞常駐可能 ※片道60分以内'), '併用可')
 
 console.log(`\n📊 ${pass} passed / ${fail} failed`)
 process.exit(fail ? 1 : 0)
