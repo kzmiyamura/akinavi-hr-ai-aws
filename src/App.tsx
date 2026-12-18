@@ -47,7 +47,10 @@ const queryClient = new QueryClient({
       // 往復するたびに引き直しになる。egress が逼迫しているので長めに持つ（2026-08-14）
       gcTime: 1000 * 60 * 60,
       refetchOnWindowFocus: false,     // ウィンドウフォーカス時の自動再フェッチ無効
-      refetchOnMount: false,           // 再マウントで staleTime 内なら引き直さない
+      // 再マウント時、staleTime（10分）を過ぎていれば引き直す。true が「古いときだけ」で、
+      // false は「古くても二度と引かない」。2026-12-18 まで false で、gcTime（60分）と
+      // 合わせて他人の追加した案件・通知ルールが最大1時間、再読み込みするまで出なかった
+      refetchOnMount: true,
       retry: 1,                        // 既定3回。失敗クエリの再試行も転送量になる
     },
   },

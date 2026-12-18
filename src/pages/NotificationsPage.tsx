@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Bell, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { DataEnv } from '../lib/dataEnv'
 import {
   createNotificationRule,
@@ -187,6 +187,20 @@ export function NotificationsPage({ dataEnv, nickname }: Props) {
         <Bell size={18} className="text-blue-600" />
         <h2 className="text-base sm:text-lg font-bold text-gray-800">通知ルール</h2>
         <span className="text-xs text-gray-400">条件に合う人材が登録・更新されたらメールでお知らせ</span>
+        {/* 一覧は10分キャッシュする。他の人が足したルールをすぐ見たいとき用（2026-12-18 要望） */}
+        <button
+          type="button"
+          onClick={() => {
+            rulesQuery.refetch()
+            statusQuery.refetch()
+          }}
+          disabled={rulesQuery.isFetching}
+          className="ml-auto flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+          title="最新の通知ルールを読み直す"
+        >
+          <RefreshCw size={13} className={rulesQuery.isFetching ? 'animate-spin' : ''} />
+          更新
+        </button>
       </div>
 
       {tableMissing && (
