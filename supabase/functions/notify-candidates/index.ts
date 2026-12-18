@@ -53,6 +53,8 @@ const NOTIFY_LLM_WAIT_DEFAULT_MIN = 90
 const CANDIDATE_COLS = 'id, name, candidate_no, skills, data_env, created_at, updated_at, experience_years, st:raw_profile->>nearestStation, pf:raw_profile->>prefecture, ag:raw_profile->>age, sy:raw_profile->skillYears, lv:raw_profile->_roleLevels, et:raw_profile->>employmentType, cf:raw_profile->>commercialFlow, chk:raw_profile->>_llm_checked_at'
 /** 1周回で見る人材の上限。超えた分は捨てずに次周へ繰り越す（下の processedUpTo 参照） */
 const CANDIDATE_FETCH_LIMIT = 300
+/** 試し送信で見る人数の上限。prod は保持7日で約2,000人なので、全員を見られる値にしておく */
+const TEST_FETCH_MAX = 5000
 
 const corsHeaders = { 'Access-Control-Allow-Origin': '*' }
 
@@ -513,6 +515,30 @@ Deno.serve(async (req) => {
       // 「未取得」として扱い、本文条件をこの時点では判定しない
     })
     for (const env of envs) {
+      // 試し送信は指定日数の全員を見る（2026-12-18）。以前は本番と同じ300件で打ち切り、
+      // しかも新しい順なので、7日指定でも直近の300人（実測で約1日分）しか見ておらず、
+      // 打ち切ったことも返していなかった。次世代SCM案件の試し送信で本命の2人
+      // （KA・FM）が黙って抜けた。本番の周回は従来どおり上限＋繰り越し
+      if (test) {
+        const PAGE = 1000
+        for (let from = 0; from < TEST_FETCH_MAX; from += PAGE) {
+          const { data, error } = await sb
+            .from('candidates')
+            .select(CANDIDATE_COLS)
+            .eq('data_env', env)
+            .is('merged_into', null)
+            .or(`created_at.gt.${sinceIso},updated_at.gt.${sinceIso}`)
+            .order('updated_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + PAGE - 1)
+          if (error) throw new Error(error.message)
+          const rows = data ?? []
+          for (const row of rows) cands.push(toLite(row))
+          if (rows.length < PAGE) break
+          if (from + PAGE >= TEST_FETCH_MAX) truncated = true
+        }
+        continue
+      }
       const { data, error } = await sb
         .from('candidates')
         // ⚠ raw_profile を丸ごと引かない（2026-10-01）。1行20KBあり、実測で
@@ -655,7 +681,7 @@ Deno.serve(async (req) => {
     // 試し送信の下見。誰が載るかだけ返して送らない
     if (test?.dryRun) {
       return json(200, {
-        ok: true, dryRun: true, since: sinceIso, checked: cands.length,
+        ok: true, dryRun: true, since: sinceIso, checked: cands.length, truncated,
         rules: [...perRule.values()].map(({ rule, hits }) => ({
           rule: rule.label || rule.id,
           to: test.to || rule.notify_email,
