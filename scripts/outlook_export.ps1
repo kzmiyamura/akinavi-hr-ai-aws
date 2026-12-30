@@ -63,7 +63,16 @@ function Sanitize([string]$s, [int]$max) {
   return $out
 }
 
-if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest -Force | Out-Null }
+# 保存先のドライブ（外付けの D: など）が外れていたら止める。
+# 2026-12-30 に D: が外れたまま走り、1通ずつ保存に失敗しては catch で流して
+# 終了コード 0 を返していた（タスクの「前回の結果」が成功に見える）。
+# 削除済みアイテムは自動で消えるので、空振りはそのまま取りこぼしになる
+$destRoot = [System.IO.Path]::GetPathRoot($Dest)
+if ($destRoot -and -not (Test-Path $destRoot)) {
+  Write-Error ("保存先のドライブ {0} が見つからない（外付けが外れている？）。何も保存せず終了する" -f $destRoot)
+  exit 2
+}
+if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest -Force -ErrorAction Stop | Out-Null }
 $indexPath = Join-Path $Dest "_exported.txt"
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
 if (Test-Path $indexPath) {
